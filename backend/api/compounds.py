@@ -249,14 +249,28 @@ async def get_pubchem(compound_id: str):
 async def get_chembl(compound_id: str):
     db = get_db()
     try:
-        rows = safe_select_many(db, "v_compound_chembl", compound_id)
+        # Stable pagination; identical fingerprints identify identical source rows.
+        rows = fetch_all(lambda: db.table("v_compound_chembl").select("*", count="exact")
+                         .eq("compound_id", compound_id).order("record_fingerprint"))
+        # Intentionally keep only a privileged aggregate of source rows, not raw payloads.
         source = db.table("compound_chembl_activity").select("compound_id", count="exact", head=True).eq("compound_id", compound_id).execute()
+        supported = bool(rows) and all(
+            row.get("validation_status") == "identity_supported_source_experiment_not_independently_validated"
+            for row in rows
+        )
+        status = (
+            "identity_supported_source_experiment_not_independently_validated" if supported
+            else "format_checked_source_unverified" if rows else "no_displayed_source_records"
+        )
         return {"data": rows, "quality_summary": {
             "source_rows": source.count,
             "displayed_rows": len(rows),
             "withheld_rows": max(source.count - len(rows), 0) if source.count is not None else None,
-            "evidence_status": "format_checked_source_unverified",
-            "note": "Shifted fields, unresolved parent links and active identity holds are excluded from this view; raw source records are preserved.",
+            "evidence_status": status,
+            "note": (
+                "Chemical identity is supported by the reviewed source association. Biological experiments have not been independently validated."
+                if supported else "Displayed rows are source-reported. Their biological experiments have not been independently validated."
+            ),
         }}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to fetch ChEMBL data: {str(e)}")
@@ -448,8 +462,12 @@ async def get_structure_files(compound_id: str):
     db = get_db()
     try:
         quality = safe_select_one(db, "v_compound_annotation_status", compound_id) or {}
-        if quality.get("identity_hold") or (quality.get("pubchem_candidate_count") or 0) > 1:
-            return {"data": [], "status": "withheld_identity_review", "message": "Structure downloads are withheld until the compound identity is resolved."}
+        if (
+            quality.get("identity_hold")
+            or (quality.get("pubchem_candidate_count") or 0) > 1
+            or ("pubchem_identity_supported_single" in quality and quality["pubchem_identity_supported_single"] is not True)
+        ):
+            return {"data": [], "status": "withheld_identity_review", "message": "Structure downloads are withheld pending a single identity-supported PubChem candidate or resolution of an identity hold."}
         rows = robust_select_by_compound_id(
             db,
             "compound_structure_files",

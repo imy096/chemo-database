@@ -20,6 +20,7 @@ async def get_targets(
             db.table("v_target_summary")
             .select("*", count="exact")
             .order("linked_compounds_count", desc=True)
+            .order("target_key")
             .range(skip, skip + limit - 1)
         )
 
@@ -65,21 +66,26 @@ async def get_target_detail(target_key: str):
 
         summary = summary_result.data[0]
 
-        gene_name = summary.get("gene_name")
-        target_external_id = summary.get("target_external_id")
-
-        compounds_query = (
-            db.table("compound_target_interaction")
-            .select(
-                "interaction_id,compound_id,compound_pubchem_cid,"
-                "gene_name,target_external_id,target_species,score,action,mode"
-            )
-        )
+        # Do not read the raw association table with the privileged service key.
+        # Match the same target-key semantics as v_target_summary: trimmed gene
+        # label, falling back to the external identifier only if the gene is blank.
+        key = str(summary.get("target_key") or target_key).strip(" ")
+        value = literal_search(key)
 
         def source_query():
-            query = db.table("compound_target_interaction").select("*", count="exact").order("interaction_id")
-            return query.eq("gene_name", gene_name) if gene_name else query.eq("target_external_id", target_external_id)
-        compound_links = fetch_all(source_query)
+            return (
+                db.table("v_compound_target")
+                .select("*", count="exact")
+                .or_(f"gene_name.ilike.{value},target_external_id.ilike.{value}")
+                .order("interaction_id")
+            )
+
+        candidates = fetch_all(source_query)
+        compound_links = [
+            row for row in candidates
+            if (str(row.get("gene_name") or "").strip(" ")
+                or str(row.get("target_external_id") or "").strip(" ")) == key
+        ]
 
         lincs_result = (
             db.table("lincs_signature_long")
@@ -93,6 +99,7 @@ async def get_target_detail(target_key: str):
             "summary": summary,
             "compound_links": compound_links,
             "lincs_rows": lincs_result.data or [],
+            "association_note": "Source-reported links. A shared gene label can group multiple external proteins; target species and external IDs are retained. Association counts do not establish experimental or clinical validation.",
         }
 
     except HTTPException:
