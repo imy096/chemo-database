@@ -5,7 +5,7 @@ import { FlaskConical, Filter, Search, Sparkles } from 'lucide-react';
 import { api } from '../lib/api';
 
 type CompoundRow = {
-  data_quality?: { identity_hold?: boolean; pubchem_candidate_count?: number };
+  data_quality?: { identity_hold?: boolean; pubchem_candidate_count?: number; pubchem_identity_supported_single?: boolean };
   compound_id: string;
   compound_name_raw?: string | null;
   compound_name_normalized?: string | null;
@@ -39,7 +39,7 @@ function normalizeForCompare(value?: string | null) {
 }
 
 function getCompoundImageUrl(compound?: CompoundRow | null) {
-  if (compound?.data_quality?.identity_hold || (compound?.data_quality?.pubchem_candidate_count || 0) > 1) return null;
+  if (compound?.data_quality?.identity_hold || (compound?.data_quality?.pubchem_candidate_count || 0) > 1 || compound?.data_quality?.pubchem_identity_supported_single === false) return null;
   if (!compound?.compound_id) return null;
 
   const id = compound.compound_id;
@@ -106,7 +106,9 @@ function CompoundStructureImage({
           </p>
           {large && (
             <p className="mt-2 text-sm text-stone-500">
-              No local structure image found for this compound.
+              {compound?.data_quality?.pubchem_identity_supported_single === false || compound?.data_quality?.identity_hold || (compound?.data_quality?.pubchem_candidate_count || 0) > 1
+                ? 'Structure image withheld pending identity review.'
+                : 'No local structure image found for this compound.'}
             </p>
           )}
         </div>
