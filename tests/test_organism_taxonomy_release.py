@@ -106,4 +106,16 @@ class TestTaxonomyRelease(unittest.TestCase):
             result=asyncio.run(graph.get_focused_graph(q="Unresolved source",graph_mode="plant_compound",pool_limit=100,min_score=0))
         self.assertEqual(result["meta"]["edge_count"],1)
         self.assertEqual(result["edges"][0]["source"],"P2")
+    def test_therapeutic_concept_reports_truncation_without_implying_missing_evidence(self):
+        self.db.tables["v_therapeutic_concepts"]=[{"concept_normalized":"test","plant_count":2,"total_evidence_records":2}]
+        self.db.tables["v_therapeutic_plants"]=[
+            {"plant_id":"P1","concept_normalized":"test"},{"plant_id":"P2","concept_normalized":"test"}]
+        self.db.tables["v_therapeutic_evidence"]=[
+            {"evidence_id":"E1","plant_id":"P1","concept_normalized":"test","evidence_group":"ethnobotany"},
+            {"evidence_id":"E2","plant_id":"P2","concept_normalized":"test","evidence_group":"medicinal_potential"}]
+        with patch.object(therapeutics,"get_db",return_value=self.db):
+            partial=asyncio.run(therapeutics.get_therapeutic_concept_detail("test",plant_limit=1,evidence_limit=1))
+            full=asyncio.run(therapeutics.get_therapeutic_concept_detail("test",plant_limit=500,evidence_limit=500))
+        self.assertEqual(partial["coverage"],{"plant_rows_returned":1,"plant_rows_total":2,"evidence_rows_returned":1,"evidence_rows_total":2,"truncated":True})
+        self.assertEqual(full["coverage"],{"plant_rows_returned":2,"plant_rows_total":2,"evidence_rows_returned":2,"evidence_rows_total":2,"truncated":False})
 if __name__ == "__main__": unittest.main()
