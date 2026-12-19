@@ -55,6 +55,13 @@ type ConceptDetailResponse = {
   concept: TherapeuticConceptSummary;
   plants: TherapeuticPlantRow[];
   evidence: TherapeuticEvidenceRow[];
+  coverage?: {
+    plant_rows_returned: number;
+    plant_rows_total: number | null;
+    evidence_rows_returned: number;
+    evidence_rows_total: number | null;
+    truncated: boolean;
+  };
   evidence_split?: {
     ethnobotany?: TherapeuticEvidenceRow[];
     medicinal_potential?: TherapeuticEvidenceRow[];
@@ -311,7 +318,7 @@ function PlantEvidenceAccordion({
 
               {ethnobotanyRows.length === 0 ? (
                 <p className="text-sm text-stone-500">
-                  No ethnobotanical evidence for this plant under this concept.
+                  No ethnobotanical rows in the loaded evidence for this source record.
                 </p>
               ) : (
                 <div className="space-y-4">
@@ -336,7 +343,7 @@ function PlantEvidenceAccordion({
 
               {medicinalRows.length === 0 ? (
                 <p className="text-sm text-stone-500">
-                  No medicinal-potential evidence for this plant under this concept.
+                  No medicinal-potential rows in the loaded evidence for this source record.
                 </p>
               ) : (
                 <div className="space-y-4">
@@ -364,7 +371,7 @@ export default function TherapeuticConceptDetail() {
 
   const { data, isLoading, error } = useQuery<ConceptDetailResponse>({
     queryKey: ['therapeutic-concept-detail', conceptName],
-    queryFn: () => api.therapeutics.conceptDetail(conceptName),
+    queryFn: () => api.therapeutics.conceptDetail(conceptName, { plant_limit: 500, evidence_limit: 500 }),
     enabled: !!conceptName,
     retry: false,
   });
@@ -506,6 +513,10 @@ export default function TherapeuticConceptDetail() {
 
   const concept = data.concept;
   const title = displayConceptTitle(concept.concept_normalized);
+  const plantTotal = data.coverage?.plant_rows_total ?? concept.plant_count;
+  const evidenceTotal = data.coverage?.evidence_rows_total ?? concept.total_evidence_records;
+  const evidenceLoaded = Array.isArray(data.evidence) ? data.evidence.length : 0;
+  const partialResults = data.coverage?.truncated || plants.length < plantTotal || evidenceLoaded < evidenceTotal;
 
   const totalRows = (concept.ethnobotany_records || 0) + (concept.medicinal_records || 0);
   const ethnobotanyPercent =
@@ -619,7 +630,7 @@ export default function TherapeuticConceptDetail() {
       </div>
 
       <Section
-        title="Plants and Their Evidence"
+        title="Organism Source Records and Evidence"
         icon={<Sprout className="w-5 h-5 text-emerald-700" />}
       >
         <div className="mb-5">
@@ -635,8 +646,10 @@ export default function TherapeuticConceptDetail() {
           </div>
 
           <p className="text-xs text-stone-500 mt-3">
-            Showing {filteredAndSortedPlants.length} of {plants.length} plants, sorted by evidence strength.
+            Showing {filteredAndSortedPlants.length} matching source records of {plants.length} loaded; {plantTotal} total. Sorted by evidence record count, not evidence strength.
           </p>
+          <p className="text-xs text-stone-500 mt-2">Evidence rows loaded: {evidenceLoaded} of {evidenceTotal}.</p>
+          {partialResults && <p role="status" className="mt-2 text-sm text-amber-800">Only part of this concept is loaded. Missing rows in this page are not proof that evidence is absent.</p>}
         </div>
 
         {filteredAndSortedPlants.length === 0 ? (

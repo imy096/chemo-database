@@ -275,15 +275,15 @@ export default function DataAccess() {
         title: 'Compound–target interactions',
         description: 'Programmatic access to interaction rows through compound-level target endpoints.',
         format: 'JSON / API',
-        href: `${baseUrl}/api/compounds/CMPD_EXAMPLE/targets`,
-        note: 'Replace CMPD_EXAMPLE with a real compound ID.',
+        href: `${baseUrl}/api/compounds/CMPD_65F26AFFEC7C/targets`,
+        note: 'Working example: Genistein. Substitute another valid compound ID to retrieve its records.',
       },
       {
         title: 'ChEMBL evidence',
         description: 'Bioactivity-level evidence linked to compounds.',
         format: 'JSON / API',
-        href: `${baseUrl}/api/compounds/CMPD_EXAMPLE/chembl`,
-        note: 'Replace CMPD_EXAMPLE with a real compound ID.',
+        href: `${baseUrl}/api/compounds/CMPD_65F26AFFEC7C/chembl`,
+        note: 'Working example: Genistein. Substitute another valid compound ID to retrieve its records.',
       },
     ],
     [baseUrl]
@@ -311,7 +311,7 @@ print(df.shape)`;
 import pandas as pd
 
 base_url = "${baseUrl}"
-compound_id = "CMPD_EXAMPLE"
+compound_id = "CMPD_65F26AFFEC7C"
 
 resp = requests.get(f"{base_url}/api/compounds/{compound_id}/targets")
 resp.raise_for_status()
