@@ -17,6 +17,8 @@ type GraphEdge = {
   source: string | GraphNode;
   target: string | GraphNode;
   type: string;
+  edge_id?: string;
+  interaction_id?: string | null;
   score?: number;
   score_band?: 'low' | 'moderate' | 'high' | 'unknown';
   action?: string | null;
@@ -44,6 +46,9 @@ type GraphResponse = {
     compound_count?: number;
     target_count?: number;
     min_score?: number;
+    network_scope?: "complete" | "focused";
+    requested_scope?: "auto" | "complete" | "focused";
+    scope_warning?: string | null;
   };
 };
 
@@ -69,6 +74,7 @@ export default function GraphExplorer() {
   const [graphMode, setGraphMode] = useState<'plant_compound' | 'compound_target'>('plant_compound');
   const [limit, setLimit] = useState(150);
   const [minScore, setMinScore] = useState(400);
+  const [networkScope, setNetworkScope] = useState<"auto" | "complete" | "focused">("auto");
   const [searchInput, setSearchInput] = useState('');
   const [focusQuery, setFocusQuery] = useState('');
   const [showLabels, setShowLabels] = useState(false);
@@ -77,14 +83,14 @@ export default function GraphExplorer() {
   const [selectedEdge, setSelectedEdge] = useState<GraphEdge | null>(null);
 
   const queryKey = focusQuery.trim()
-    ? ['knowledge-graph', graphMode, 'focus', focusQuery, minScore]
-    : ['knowledge-graph', graphMode, 'global', limit, minScore];
+    ? ['knowledge-graph', graphMode, 'focus', focusQuery, minScore, networkScope]
+    : ['knowledge-graph', graphMode, 'global', limit, minScore, networkScope];
 
   const queryUrl = focusQuery.trim()
     ? `${API_BASE}/graph/focus?q=${encodeURIComponent(
         focusQuery
-      )}&graph_mode=${graphMode}&min_score=${minScore}`
-    : `${API_BASE}/graph?mode=${graphMode}&limit=${limit}&min_score=${minScore}`;
+      )}&graph_mode=${graphMode}&min_score=${minScore}&scope=${networkScope}`
+    : `${API_BASE}/graph?mode=${graphMode}&limit=${limit}&min_score=${minScore}&scope=${networkScope}`;
 
   const { data, isLoading, error, isFetching } = useQuery({
     queryKey,
@@ -108,17 +114,28 @@ export default function GraphExplorer() {
   const graphData = useMemo(() => {
     if (!data) return { nodes: [], links: [] };
 
+    const pairKey = (edge: GraphEdge) => JSON.stringify([
+      typeof edge.source === 'string' ? edge.source : edge.source.id,
+      typeof edge.target === 'string' ? edge.target : edge.target.id
+    ]);
+    const pairCounts = new Map<string, number>();
+    const pairIndices = new Map<string, number>();
+    data.edges.forEach((edge) => {
+      const key = pairKey(edge);
+      pairCounts.set(key, (pairCounts.get(key) || 0) + 1);
+    });
     return {
       nodes: data.nodes.map((node) => ({ ...node })),
-      links: data.edges.map((edge) => ({
-        source: edge.source,
-        target: edge.target,
-        type: edge.type,
-        score: edge.score,
-        score_band: edge.score_band,
-        action: edge.action,
-        mode: edge.mode,
-      })),
+      links: data.edges.map((edge) => {
+        const key = pairKey(edge);
+        const count = pairCounts.get(key) || 1;
+        const index = pairIndices.get(key) || 0;
+        pairIndices.set(key, index + 1);
+        return {
+          ...edge,
+          curvature: count > 1 ? (index - (count - 1) / 2) * Math.min(0.16, 1.2 / count) : 0,
+        };
+      }),
     };
   }, [data]);
 
@@ -289,6 +306,12 @@ export default function GraphExplorer() {
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
         <div className="min-w-0 space-y-4">
           <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm">
+            {graphMode === 'compound_target' && data?.meta.network_scope && (
+              <p role="status" className="mb-3 text-sm text-stone-600">
+                Showing the {data.meta.network_scope} association scope. STITCH confidence scores are not independent experimental validation.
+                {data.meta.scope_warning && <span className="block text-amber-800">{data.meta.scope_warning}</span>}
+              </p>
+            )}
             <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-[180px_minmax(0,1.4fr)_150px_170px_auto_auto]">
               <div>
                 <label className="mb-2 block text-sm font-medium text-stone-700">
@@ -368,6 +391,18 @@ export default function GraphExplorer() {
                 </select>
               </div>
 
+              {graphMode === 'compound_target' && (
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-stone-700">Network scope</label>
+                  <select value={networkScope}
+                    onChange={(e) => { setNetworkScope(e.target.value as 'auto' | 'complete' | 'focused'); setSelectedNode(null); setSelectedEdge(null); }}
+                    className="w-full rounded-xl border border-stone-300 px-3 py-2.5 text-sm">
+                    <option value="auto">Default (focused when available)</option>
+                    <option value="focused">Focused research scope</option>
+                    <option value="complete">Complete association scope</option>
+                  </select>
+                </div>
+              )}
               <div className="flex items-end">
                 <label className="flex items-center gap-2 rounded-xl border border-stone-300 px-3 py-2.5 text-sm text-stone-700">
                   <input
@@ -416,7 +451,7 @@ export default function GraphExplorer() {
 
             <div className="mt-3 text-xs text-stone-500">
               {graphMode === 'compound_target'
-                ? 'Default recommendation: use Medium+ STITCH score for a cleaner and more reliable interaction graph.'
+                ? 'Medium+ selects higher source-confidence records; it does not establish experimental validity.'
                 : 'Best use: search one plant or one compound for a readable neighborhood graph.'}
             </div>
           </div>
@@ -550,6 +585,7 @@ export default function GraphExplorer() {
             <ForceGraph2D
               ref={graphRef}
               graphData={graphData}
+              linkCurvature={(link: any) => link.curvature || 0}
               backgroundColor="#ffffff"
               linkColor={linkColor}
               linkWidth={(link: any) =>
@@ -720,6 +756,13 @@ export default function GraphExplorer() {
                   <p className="text-xs uppercase tracking-wide text-stone-500">Type</p>
                   <p className="font-medium text-stone-900">{selectedEdge.type}</p>
                 </div>
+
+                {selectedEdge.interaction_id && (
+                  <div>
+                    <p className="text-xs uppercase tracking-wide text-stone-500">Source interaction ID</p>
+                    <p className="break-all font-medium text-stone-900">{selectedEdge.interaction_id}</p>
+                  </div>
+                )}
 
                 {selectedEdge.score !== undefined && (
                   <div>

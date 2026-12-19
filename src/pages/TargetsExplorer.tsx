@@ -148,22 +148,19 @@ export default function TargetsExplorer() {
               Targets Explorer
             </h1>
             <p className="mt-3 max-w-4xl leading-7 text-stone-600">
-              Explore normalized targets built from compound–target interaction evidence.
-              This page shows target identity first, then how strongly each target is supported
-              by interaction and LINCS evidence.
+              Explore target keys built from source-reported compound–target associations and LINCS feature-name matches. Association coverage reflects record counts, not independent experimental validation.
             </p>
             <p className="mt-3 max-w-4xl text-sm leading-6 text-stone-500">
-              “Named” targets have resolved human-readable target identities. “Unresolved”
-              targets are still represented only by external identifiers.
+              “Named” keys use a reported gene label; “Unresolved” keys use an external identifier. One gene label may group several proteins or species.
             </p>
           </div>
         </div>
 
         <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <SummaryCard
-            title="Matching targets"
+            title="Matching target keys"
             value={totalCount}
-            subtitle="Total targets matching the current filter"
+            subtitle="Total target keys matching the current filter"
           />
           <SummaryCard
             title="Targets on this page"
@@ -309,7 +306,7 @@ export default function TargetsExplorer() {
                     {row.display_name || 'Unknown target'}
                   </h2>
                   <p className="mt-1 break-all text-xs text-stone-500">
-                    {row.target_external_id || 'No external target id'}
+                    {row.target_external_id ? 'Example ID: ' + row.target_external_id : 'No external target ID'}
                   </p>
                 </div>
 
@@ -320,7 +317,7 @@ export default function TargetsExplorer() {
 
               <div className="space-y-3">
                 <div className="rounded-2xl border border-stone-200 bg-stone-50 p-4">
-                  <p className="text-xs text-stone-500">Evidence strength</p>
+                  <p className="text-xs text-stone-500">Association coverage</p>
                   <div className="mt-2">
                     <Badge
                       tone={

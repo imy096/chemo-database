@@ -22,6 +22,8 @@ type CompoundBasic = {
   compound_id: string;
   data_quality?: {
     pubchem_candidate_count?: number;
+    reviewed_pubchem_candidate_count?: number;
+    pubchem_identity_supported_single?: boolean;
     comptox_candidate_count?: number;
     identity_hold?: boolean;
     identity_hold_reason?: string;
@@ -181,7 +183,7 @@ function normalizeForCompare(value?: string | null) {
 }
 
 function getCompoundImageUrl(compound?: CompoundBasic | null) {
-  if (compound?.data_quality?.identity_hold || (compound?.data_quality?.pubchem_candidate_count || 0) > 1) return null;
+  if (compound?.data_quality?.identity_hold || (compound?.data_quality?.pubchem_candidate_count || 0) > 1 || compound?.data_quality?.pubchem_identity_supported_single === false) return null;
   if (!compound?.compound_id) return null;
   const id = compound.compound_id;
   const idLower = id.toLowerCase();
@@ -253,7 +255,9 @@ function CompoundStructureImage({ compound }: { compound?: CompoundBasic | null 
             <FlaskConical className="h-14 w-14 text-emerald-600" />
           </div>
           <p className="text-base font-medium text-stone-700">2D structure space</p>
-          <p className="mt-2 text-sm text-stone-500">No local structure image found for this compound.</p>
+          <p className="mt-2 text-sm text-stone-500">{compound?.data_quality?.pubchem_identity_supported_single === false || compound?.data_quality?.identity_hold || (compound?.data_quality?.pubchem_candidate_count || 0) > 1
+                ? 'Structure image withheld pending identity review.'
+                : 'No local structure image found for this compound.'}</p>
         </div>
       </div>
     );
@@ -582,7 +586,7 @@ export default function CompoundDetail() {
 
           <CollapsibleSection title="ChEMBL bioactivity" icon={<Microscope className="h-5 w-5 text-emerald-700" />}>
             <p className="mb-3 text-sm text-stone-600">These source records passed formatting checks; experimental validity and catalogue identity require separate review. Missing measurements remain unknown.</p>
-            {Boolean(chemblQuery.data?.quality_summary?.withheld_rows) && <p className="mb-3 text-sm text-amber-800">{chemblQuery.data?.quality_summary?.withheld_rows} source rows are withheld because of formatting or identity/linkage issues. They have been preserved.</p>}
+            {Boolean(chemblQuery.data?.quality_summary?.withheld_rows) && <p className="mb-3 text-sm text-amber-800">{chemblQuery.data?.quality_summary?.withheld_rows} source rows are not shown because of formatting, linkage or chemical-identity review criteria. They have been preserved.</p>}
             {chemblRows.length ? <div className="overflow-x-auto"><table className="min-w-full text-left text-sm"><thead className="text-xs uppercase text-stone-500"><tr><th className="px-3 py-2">Target</th><th className="px-3 py-2">Assay</th><th className="px-3 py-2">Type</th><th className="px-3 py-2">Value</th><th className="px-3 py-2">pChEMBL</th></tr></thead><tbody>{chemblRows.map((row, index) => <tr key={index} className="border-t border-stone-200"><td className="px-3 py-3"><p className="font-medium text-stone-800">{row.target_pref_name || row.target_chembl_id || 'Not available'}</p><p className="text-xs text-stone-500">{row.target_organism}</p></td><td className="px-3 py-3">{row.assay_chembl_id || '-'}</td><td className="px-3 py-3">{row.standard_type || '-'}</td><td className="px-3 py-3">{row.standard_relation || ''} {row.standard_value ?? '-'} {row.standard_units || ''}</td><td className="px-3 py-3">{row.pchembl_value ?? '-'}</td></tr>)}</tbody></table></div> : <EmptyState />}
           </CollapsibleSection>
 

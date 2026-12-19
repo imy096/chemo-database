@@ -50,10 +50,13 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[origin.strip() for origin in os.getenv(
-        "CORS_ALLOWED_ORIGINS",
-        "http://localhost:5173,http://127.0.0.1:5173,https://algerian-chemo-database.netlify.app",
-    ).split(",") if origin.strip()],
+    allow_origins=list(dict.fromkeys([
+        *[origin.strip() for origin in os.getenv(
+            "CORS_ALLOWED_ORIGINS",
+            "http://localhost:5173,http://127.0.0.1:5173,https://algerian-chemo-database.netlify.app",
+        ).split(",") if origin.strip()],
+        "https://acpp.floretcenter.africa",
+    ])),
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],

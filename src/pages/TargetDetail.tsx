@@ -26,6 +26,7 @@ type TargetDetailResponse = {
     downregulated_count?: number;
     evidence_strength?: string;
   };
+  association_note?: string;
   compound_links: Array<{
     interaction_id?: string;
     compound_id?: string;
@@ -147,12 +148,10 @@ export default function TargetDetail() {
               {summary.display_name}
             </h1>
             <p className="mt-3 max-w-4xl leading-7 text-stone-600">
-              Target-centric evidence view showing normalized target identity, linked compounds,
-              and LINCS regulation evidence associated with this target profile.
+              Target-key view showing source-reported compound links and LINCS feature-name matches.
             </p>
             <p className="mt-3 max-w-4xl text-sm leading-6 text-stone-500">
-              In this portal, a target can be represented by a resolved gene name or by an external
-              identifier when the target could not yet be fully normalized.
+              A target key groups rows by gene label where available, otherwise by external identifier. A key may include multiple external proteins or species; inspect the individual records. Counts are association coverage, not experimental validation.
             </p>
           </div>
         </div>
@@ -160,8 +159,8 @@ export default function TargetDetail() {
         <div className="mt-8 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
           <SmallCard label="Target key" value={summary.target_key} />
           <SmallCard label="Gene name" value={summary.gene_name || '-'} />
-          <SmallCard label="External id" value={summary.target_external_id || '-'} />
-          <SmallCard label="Evidence strength" value={summary.evidence_strength || 'limited'} />
+          <SmallCard label="Example external ID" value={summary.target_external_id || '-'} />
+          <SmallCard label="Association coverage" value={summary.evidence_strength || 'limited'} />
         </div>
       </section>
 
@@ -211,7 +210,7 @@ export default function TargetDetail() {
         <div className="rounded-3xl border border-stone-200 bg-white p-6 shadow-sm">
           <h2 className="text-xl font-semibold text-stone-900">Compound interaction rows</h2>
           <p className="mt-2 text-sm text-stone-500">
-            These rows summarize compounds linked to this target through interaction evidence.
+            {data?.association_note || "Source-reported compound links. Counts do not establish experimental validation."}
           </p>
 
           <div className="mt-4 max-h-[32rem] space-y-3 overflow-auto">
@@ -243,7 +242,7 @@ export default function TargetDetail() {
                           PubChem: {row.compound_pubchem_cid || '-'}
                         </p>
                         <p className="mt-1 text-xs text-stone-500">
-                          Species: {normalizeSpecies(row.target_species)}
+                          External target ID: {row.target_external_id || "-"} • Species: {normalizeSpecies(row.target_species)}
                         </p>
                         <p className="mt-1 text-xs text-stone-500">
                           Mode: {fmt(row.mode)} • Action: {fmt(row.action)} • Score: {fmt(row.score)}

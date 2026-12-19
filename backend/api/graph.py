@@ -1,4 +1,7 @@
 from fastapi import APIRouter, HTTPException, Query
+from typing import Literal
+import hashlib
+import json
 from backend.database import get_db
 from backend.query_helpers import fetch_up_to, literal_search
 
@@ -107,11 +110,21 @@ def build_compound_target_graph(rows: list[dict]) -> dict:
                 "target_external_id": target_external_id,
             }
 
-        edge_key = (compound_id, target_id)
-        if edge_key not in seen_edges:
-            seen_edges.add(edge_key)
+        interaction_id = str(row.get("interaction_id") or "")
+        if interaction_id.strip():
+            # Match the audited SQL edge identifier.
+            edge_id = hashlib.md5(f"ACPP:compound-target:{interaction_id}".encode("utf-8")).hexdigest()
+        else:
+            # Backward compatibility only; the promoted view has unique IDs.
+            payload = json.dumps([compound_id, target_id, row.get("target_species"), score, action, mode],
+                                 ensure_ascii=False, separators=(",", ":"), default=str)
+            edge_id = hashlib.md5(("ACPP:legacy-target:" + payload).encode("utf-8")).hexdigest()
+        if edge_id not in seen_edges:
+            seen_edges.add(edge_id)
             edges.append(
                 {
+                    "edge_id": edge_id,
+                    "interaction_id": interaction_id or None,
                     "source": compound_id,
                     "target": target_id,
                     "type": "compound_target",
@@ -238,32 +251,60 @@ def collect_match_metadata_compound_target(rows: list[dict], query: str) -> dict
     }
 
 
+TARGET_COMPLETE_VIEW = "v_compound_target"
+TARGET_FOCUSED_VIEW = "v_network_target_interactions_focused"
+
+def missing_focused_view(exc: Exception) -> bool:
+    code = str(getattr(exc, "code", "") or "")
+    return code in {"PGRST205", "42P01"} and TARGET_FOCUSED_VIEW in str(exc)
+
+def read_target_scope(scope: str, reader):
+    if scope == "complete":
+        return reader(TARGET_COMPLETE_VIEW), "complete", None
+    try:
+        return reader(TARGET_FOCUSED_VIEW), "focused", None
+    except Exception as exc:
+        if not missing_focused_view(exc):
+            raise
+        if scope == "focused":
+            raise HTTPException(status_code=503, detail="The focused research network has not been activated.") from exc
+        # Auto mode supports the pre-promotion deployment; it labels the actual
+        # complete view and will use the focused view as soon as it is available.
+        return reader(TARGET_COMPLETE_VIEW), "complete", "Focused view unavailable; displaying the complete association view."
+
 @router.get("/graph")
 async def get_knowledge_graph(
     mode: str = Query(default="plant_compound"),
     limit: int = Query(default=150, ge=20, le=1000),
     min_score: int = Query(default=400, ge=0, le=1000),
+    scope: Literal["auto", "complete", "focused"] = "complete",
 ):
     try:
         db = get_db()
 
         if mode == "compound_target":
-            result = (
-                db.table("v_compound_target")
-                .select("compound_id,compound_name_raw,target_external_id,target_species,gene_name,score,action,mode")
-                .gte("score", min_score)
-                .limit(limit)
-                .execute()
-            )
-
+            def read_rows(view):
+                return (
+                    db.table(view)
+                    .select("interaction_id,compound_id,compound_name_raw,target_external_id,target_species,gene_name,score,action,mode")
+                    .gte("score", min_score)
+                    .order("score", desc=True).order("interaction_id")
+                    .limit(limit)
+                    .execute()
+                )
+            result, actual_scope, scope_warning = read_target_scope(scope, read_rows)
             rows = result.data or []
             graph = build_compound_target_graph(rows)
             graph["meta"]["limit"] = limit
             graph["meta"]["mode"] = "global"
             graph["meta"]["graph_mode"] = "compound_target"
             graph["meta"]["min_score"] = min_score
+            graph["meta"]["network_scope"] = actual_scope
+            graph["meta"]["requested_scope"] = scope
+            graph["meta"]["scope_warning"] = scope_warning
             graph["meta"]["description"] = (
-                "Global mode shows a sample of compound-target links filtered by minimum STITCH score."
+                "Global mode samples source-reported compound-target associations by minimum STITCH score. "
+                "Source confidence is not independent experimental validation."
             )
             return graph
 
@@ -284,6 +325,8 @@ async def get_knowledge_graph(
         )
         return graph
 
+    except HTTPException:
+        raise
     except Exception as e:
         print(f"/api/graph error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -295,6 +338,7 @@ async def get_focused_graph(
     graph_mode: str = Query(default="plant_compound"),
     pool_limit: int = Query(default=3000, ge=100, le=10000),
     min_score: int = Query(default=400, ge=0, le=1000),
+    scope: Literal["auto", "complete", "focused"] = "complete",
 ):
     try:
         db = get_db()
@@ -302,14 +346,15 @@ async def get_focused_graph(
 
         if graph_mode == "compound_target":
             value = literal_search(q)
-            def query_factory():
-                return (db.table("v_compound_target")
-                    .select("*", count="exact")
-                    .or_(f"compound_id.ilike.{value},compound_name_raw.ilike.{value},gene_name.ilike.{value},target_external_id.ilike.{value}")
-                    .gte("score", min_score).order("interaction_id"))
-            rows, total = fetch_up_to(query_factory, pool_limit)
+            def read_rows(view):
+                def query_factory():
+                    return (db.table(view)
+                        .select("*", count="exact")
+                        .or_(f"compound_id.ilike.{value},compound_name_raw.ilike.{value},gene_name.ilike.{value},target_external_id.ilike.{value}")
+                        .gte("score", min_score).order("interaction_id"))
+                return fetch_up_to(query_factory, pool_limit)
+            (rows, total), actual_scope, scope_warning = read_target_scope(scope, read_rows)
             exact_rows = [row for row in rows if row_matches_exact_compound_target(row, query)]
-            partial_rows = [row for row in rows if row_matches_partial_compound_target(row, query)]
             matched_rows = exact_rows if exact_rows else rows
 
             graph = build_compound_target_graph(matched_rows)
@@ -323,8 +368,12 @@ async def get_focused_graph(
             graph["meta"]["candidate_rows"] = total
             graph["meta"]["truncated"] = total is not None and total > len(rows)
             graph["meta"]["min_score"] = min_score
+            graph["meta"]["network_scope"] = actual_scope
+            graph["meta"]["requested_scope"] = scope
+            graph["meta"]["scope_warning"] = scope_warning
             graph["meta"]["description"] = (
-                "Focus mode shows the matched compound or target and its direct compound-target neighborhood."
+                "Focus search shows direct source-reported compound-target associations within the selected network scope. "
+                "Source confidence is not independent experimental validation."
             )
             graph["meta"].update(collect_match_metadata_compound_target(matched_rows, query))
             return graph
@@ -356,6 +405,8 @@ async def get_focused_graph(
         graph["meta"].update(collect_match_metadata_plant_compound(matched_rows, query))
         return graph
 
+    except HTTPException:
+        raise
     except Exception as e:
         print(f"/api/graph/focus error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
