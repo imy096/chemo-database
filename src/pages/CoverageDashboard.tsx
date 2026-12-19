@@ -29,6 +29,9 @@ import {
 
 type CoverageResponse = {
   total_plants: number;
+  reviewed_plant_records?: number;
+  reviewed_nonplant_records?: number;
+  taxonomy_unresolved_records?: number;
   total_compounds: number;
   total_plant_compound_links: number;
   endemic_plants: number;
@@ -55,6 +58,7 @@ type CoverageResponse = {
 type GapPlant = {
   plant_id?: string;
   scientific_name?: string;
+  plant_name_raw?: string;
   genus?: string;
   family?: string;
   species?: string;
@@ -400,12 +404,12 @@ export default function CoverageDashboard() {
 
     return [
       {
-        category: 'Plants with Compounds',
+        category: 'Organisms with Compounds',
         covered: coverage.coverage.plants_with_compounds,
         missing: coverage.coverage.plants_without_compounds,
       },
       {
-        category: 'Complete Taxonomy',
+        category: 'Reviewed Taxonomy',
         covered: coverage.coverage.plants_with_complete_taxonomy,
         missing: coverage.coverage.plants_with_missing_taxonomy,
       },
@@ -425,11 +429,11 @@ export default function CoverageDashboard() {
   const pieData = useMemo(() => {
     return [
       {
-        name: 'Plants with Compounds',
+        name: 'Organisms with Compounds',
         value: coverage?.coverage?.plants_with_compounds || 0,
       },
       {
-        name: 'Plants without Compounds',
+        name: 'Organisms without Compounds',
         value: coverage?.coverage?.plants_without_compounds || 0,
       },
     ];
@@ -486,7 +490,7 @@ export default function CoverageDashboard() {
 
       <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-4">
         <SummaryCard
-          title="Total Plants"
+          title="Organism Source Records"
           value={coverage?.total_plants?.toLocaleString() || 0}
           subtitle="Current plant records in the platform"
           icon={<Leaf className="h-5 w-5" />}
@@ -570,13 +574,14 @@ export default function CoverageDashboard() {
           <h2 className="mb-4 text-xl font-bold text-stone-900">Coverage Metrics</h2>
           <div className="space-y-4">
             <MetricRow
-              label="Plants with Compounds"
+              label="Organisms with Compounds"
               value={coverage?.coverage?.plants_with_compounds || 0}
               total={coverage?.total_plants || 0}
               tone="green"
             />
+            <p className="text-sm text-stone-600">Reviewed plants: {coverage?.reviewed_plant_records ?? '—'} · reviewed non-plants: {coverage?.reviewed_nonplant_records ?? '—'} · unresolved: {coverage?.taxonomy_unresolved_records ?? '—'}</p>
             <MetricRow
-              label="Plants with Complete Taxonomy"
+              label="Reviewed Organism Taxonomy"
               value={coverage?.coverage?.plants_with_complete_taxonomy || 0}
               total={coverage?.total_plants || 0}
               tone="amber"
@@ -607,14 +612,14 @@ export default function CoverageDashboard() {
 
             <div className="grid gap-4 md:grid-cols-4">
               <div className="rounded-2xl border border-stone-200 bg-stone-50 p-4">
-                <p className="text-sm text-stone-500">Plants without compounds</p>
+                <p className="text-sm text-stone-500">Organisms without compounds</p>
                 <p className="mt-2 text-3xl font-bold text-stone-900">
                   {gaps.summary?.plants_without_compounds_count || 0}
                 </p>
               </div>
 
               <div className="rounded-2xl border border-stone-200 bg-stone-50 p-4">
-                <p className="text-sm text-stone-500">Plants with missing taxonomy</p>
+                <p className="text-sm text-stone-500">Unresolved organism taxonomy</p>
                 <p className="mt-2 text-3xl font-bold text-stone-900">
                   {gaps.summary?.plants_with_missing_taxonomy_count || 0}
                 </p>
@@ -682,21 +687,21 @@ export default function CoverageDashboard() {
 
           <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
             <GapListCard<GapPlant>
-              title="Plants Without Compounds"
+              title="Organisms Without Compounds"
               count={gaps.summary?.plants_without_compounds_count || 0}
               items={gaps.plants_without_compounds || []}
               renderLabel={(plant) =>
-                `${plant.scientific_name || plant.plant_id || 'Unknown plant'}`
+                `${plant.scientific_name || plant.plant_name_raw || plant.plant_id || 'Unknown source record'}`
               }
               emptyText="No plants in this gap category."
             />
 
             <GapListCard<GapPlant>
-              title="Plants With Missing Taxonomy"
+              title="Organisms Requiring Taxonomy Review"
               count={gaps.summary?.plants_with_missing_taxonomy_count || 0}
               items={gaps.plants_with_missing_taxonomy || []}
               renderLabel={(plant) =>
-                `${plant.scientific_name || plant.plant_id || 'Unknown plant'}${
+                `${plant.scientific_name || plant.plant_name_raw || plant.plant_id || 'Unknown source record'}${
                   plant.missing_fields ? ` — missing: ${plant.missing_fields}` : ''
                 }`
               }
@@ -708,7 +713,7 @@ export default function CoverageDashboard() {
               count={gaps.summary?.partial_plant_attributes_count || 0}
               items={gaps.partial_plant_attributes || []}
               renderLabel={(plant) =>
-                `${plant.scientific_name || plant.plant_id || 'Unknown plant'}${
+                `${plant.scientific_name || plant.plant_name_raw || plant.plant_id || 'Unknown source record'}${
                   plant.missing_fields ? ` — missing: ${plant.missing_fields}` : ''
                 }`
               }

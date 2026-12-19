@@ -15,6 +15,7 @@ import { api } from '../lib/api';
 
 type StatsResponse = {
   plant_taxon?: number;
+  reviewed_plant_records?: number;
   compound?: number;
   gene?: number;
   publication?: number;
@@ -30,7 +31,7 @@ export default function Home() {
   });
 
   const statItems = [
-    { label: 'Medicinal Plants', value: stats?.plant_taxon ?? '—', sublabel: 'Curated Algerian flora', icon: Leaf },
+    { label: 'Organism records', value: stats?.plant_taxon ?? '—', sublabel: `${stats?.reviewed_plant_records ?? '—'} reviewed plants`, icon: Leaf },
     { label: 'Phytochemicals', value: stats?.compound ?? '—', sublabel: 'Chemical identifiers', icon: FlaskConical },
     { label: 'Molecular Targets', value: stats?.target ?? '—', sublabel: 'Biological evidence', icon: Target },
     { label: 'Reference records', value: stats?.reference_records ?? '—', sublabel: 'Stored source records', icon: FileText },
@@ -181,8 +182,8 @@ export default function Home() {
           <FeatureCard
             to="/plants"
             title="Plants"
-            value={`${stats?.plant_taxon ?? '—'} Plants`}
-            description="Browse Algerian medicinal flora with linked compounds, taxonomy, and scientific context."
+            value={`${stats?.plant_taxon ?? '—'} source records`}
+            description="Browse source organisms with reviewed taxonomy, linked compounds and scientific context."
             image="https://images.pexels.com/photos/4503267/pexels-photo-4503267.jpeg?auto=compress&cs=tinysrgb&w=1200"
             icon={Leaf}
             tone="emerald"

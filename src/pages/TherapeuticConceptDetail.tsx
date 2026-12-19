@@ -23,6 +23,7 @@ type TherapeuticConceptSummary = {
 };
 
 type TherapeuticPlantRow = {
+  taxonomy_status?: string | null;
   concept_normalized?: string;
   plant_id?: string;
   plant_name_raw?: string | null;
@@ -37,6 +38,7 @@ type TherapeuticPlantRow = {
 };
 
 type TherapeuticEvidenceRow = {
+  taxonomy_status?: string | null;
   evidence_id?: string;
   plant_id?: string;
   plant_name_raw?: string | null;
@@ -175,6 +177,7 @@ function EvidenceCard({
 
       <p className="text-sm font-semibold text-stone-900">{plantLabel}</p>
 
+      <p className="text-xs text-teal-800 mt-1">{((status?: string | null) => status === 'REVIEWED_PLANT' ? 'Reviewed plant' : status === 'REVIEWED_NONPLANT' ? 'Reviewed non-plant' : status === 'REVIEW_REQUIRED_AFTER_CHANGE' ? 'Review required after change' : 'Taxonomy unresolved')(row.taxonomy_status)}</p>
       {(row.family || row.genus || row.species) && (
         <p className="text-xs text-stone-500 mt-1">
           {[row.family, row.genus, row.species].filter(Boolean).join(' • ')}
@@ -249,6 +252,7 @@ function PlantEvidenceAccordion({
               </span>
             </div>
 
+            <p className="text-xs text-teal-800 mt-1">{((status?: string | null) => status === 'REVIEWED_PLANT' ? 'Reviewed plant' : status === 'REVIEWED_NONPLANT' ? 'Reviewed non-plant' : status === 'REVIEW_REQUIRED_AFTER_CHANGE' ? 'Review required after change' : 'Taxonomy unresolved')(plant.taxonomy_status)}</p>
             {(plant.family || plant.genus || plant.species) && (
               <p className="text-sm text-stone-500 mt-1">
                 {[plant.family, plant.genus, plant.species].filter(Boolean).join(' • ')}
