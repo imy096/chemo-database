@@ -3,7 +3,7 @@ import asyncio
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
-from backend.api import plants, search, analytics, therapeutics
+from backend.api import plants, search, analytics, therapeutics, graph
 
 VIEW = "v_organism_taxonomy_review"
 REVIEWED = {"plant_id":"P1","plant_name_raw":"Source synonym","accepted_scientific_name":"Accepted name",
@@ -23,7 +23,12 @@ class Query:
     def in_(self,key,values):
         self.rows=[r for r in self.rows if r.get(key) in values];return self
     def order(self,*args,**kwargs): return self
-    def or_(self,expr): self.db.expression=expr;return self
+    def or_(self,expr):
+        import re
+        self.db.expression=expr
+        filters=re.findall(r'(\w+)\.ilike\."%([^"]*)%"',expr)
+        self.rows=[r for r in self.rows if any(value.casefold() in str(r.get(key) or "").casefold() for key,value in filters)]
+        return self
     def range(self,start,end): self.total=len(self.rows);self.rows=self.rows[start:end+1];return self
     def limit(self,n): self.rows=self.rows[:n];return self
     def execute(self):
@@ -67,7 +72,7 @@ class TestTaxonomyRelease(unittest.TestCase):
             result=search.global_search("name","plants",20)
         self.assertEqual(self.db.calls,[VIEW])
         self.assertIn("accepted_scientific_name.ilike.",self.db.expression)
-        self.assertEqual(len(result["plants"]),3)
+        self.assertEqual(len(result["plants"]),2)
     def test_coverage_counts_distinguish_reviewed_nonplants(self):
         result=analytics.taxonomy_review_counts(self.db)
         self.assertEqual(result,{"organism_source_records":3,"reviewed_plant_records":1,"reviewed_nonplant_records":1,"taxonomy_unresolved_records":1})
@@ -78,4 +83,27 @@ class TestTaxonomyRelease(unittest.TestCase):
         self.assertIsNone(result["concept_rows"][0]["scientific_name"])
         self.assertIsNone(result["evidence"][0]["family"])
         self.assertEqual(result["evidence"][0]["taxonomy_status"],"UNRESOLVED")
+    def test_focused_graph_resolves_hyphenated_catalogue_name_to_source_id(self):
+        self.db.tables[VIEW]=[{"plant_id":"PLANT_A","plant_name_raw":"Artemisia herba-alba",
+                               "accepted_scientific_name":"Artemisia herba-alba","taxonomy_status":"REVIEWED_PLANT"}]
+        self.db.tables["compound"]=[]
+        self.db.tables["plant_compound"]=[
+            {"plant_compound_id":"L1","plant_id":"PLANT_A","plant_name_raw":"Artemisia herba alba","compound_id":"C1","compound_name_raw":"one"},
+            {"plant_compound_id":"L2","plant_id":"PLANT_B","plant_name_raw":"Artemisia herba alba","compound_id":"C2","compound_name_raw":"two"},
+        ]
+        with patch.object(graph,"get_db",return_value=self.db):
+            result=asyncio.run(graph.get_focused_graph(q="Artemisia herba-alba",graph_mode="plant_compound",pool_limit=100,min_score=0))
+        self.assertEqual(result["meta"]["match_strategy"],"catalogue_id")
+        self.assertEqual(result["meta"]["resolved_plant_ids"],["PLANT_A"])
+        self.assertEqual(result["meta"]["candidate_rows"],1)
+        self.assertEqual(result["meta"]["edge_count"],1)
+        self.assertEqual(result["edges"][0]["source"],"PLANT_A")
+        self.assertEqual(result["meta"]["matched_plant_labels"],["Artemisia herba alba"])
+    def test_graph_retains_unresolved_source_record_link(self):
+        self.db.tables["compound"]=[]
+        self.db.tables["plant_compound"]=[{"plant_compound_id":"L1","plant_id":"P2","plant_name_raw":"old source spelling","compound_id":"C1","compound_name_raw":"one"}]
+        with patch.object(graph,"get_db",return_value=self.db):
+            result=asyncio.run(graph.get_focused_graph(q="Unresolved source",graph_mode="plant_compound",pool_limit=100,min_score=0))
+        self.assertEqual(result["meta"]["edge_count"],1)
+        self.assertEqual(result["edges"][0]["source"],"P2")
 if __name__ == "__main__": unittest.main()
