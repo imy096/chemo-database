@@ -332,6 +332,81 @@ async def get_knowledge_graph(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+def catalogue_exact_ids(db, q: str):
+    """Resolve catalogue spelling variants to retained IDs before reading links.
+
+    Association names are historical source text (for example, "Artemisia
+    herba alba"), whereas the catalogue may use the accepted hyphenated name.
+    We do not change any source association or infer new chemical identities.
+    """
+    query = normalize_text(q)
+    value = literal_search(q.strip())
+    matches = {}
+    truncated = False
+    for table, id_col, fields in [
+        ("v_organism_taxonomy_review", "plant_id",
+         ("plant_id", "plant_name_raw", "plant_name_normalized", "accepted_scientific_name")),
+        ("compound", "compound_id",
+         ("compound_id", "compound_name_raw", "compound_name_normalized")),
+    ]:
+        def factory():
+            return (db.table(table).select(",".join(fields), count="exact")
+                    .or_(",".join(f"{field}.ilike.{value}" for field in fields))
+                    .order(id_col))
+        rows, total = fetch_up_to(factory, 300)
+        if total is not None and total > len(rows):
+            truncated = True
+        matches[id_col] = sorted({row[id_col] for row in rows if row.get(id_col)
+                                  and any(normalize_text(row.get(field)) == query for field in fields)})
+    return matches, truncated
+
+
+def source_neighborhood(db, q: str, pool_limit: int):
+    """Use the source ID rather than unstable association-name spelling."""
+    ids, resolution_truncated = catalogue_exact_ids(db, q)
+    populated = [(key, values) for key, values in ids.items() if values]
+    if not populated:
+        value = literal_search(q.strip())
+        def query_factory():
+            return (db.table("plant_compound").select("*", count="exact")
+                    .or_(f"plant_id.ilike.{value},plant_name_raw.ilike.{value},compound_id.ilike.{value},compound_name_raw.ilike.{value}")
+                    .order("plant_compound_id"))
+        rows, total = fetch_up_to(query_factory, pool_limit)
+        query = normalize_text(q)
+        exact = [row for row in rows if row_matches_exact_plant_compound(row, query)]
+        partial = [row for row in rows if row_matches_partial_plant_compound(row, query)]
+        return exact or partial, total, "exact" if exact else "partial", resolution_truncated or (total is not None and total > len(rows)), ids
+
+    # If a name is shared by multiple source entities, preserve every matching
+    # source ID. Keep an explicit cap instead of implying incomplete results
+    # are exhaustive. An association can match both plant and compound IDs.
+    collected = {}
+    counts = []
+    truncated = resolution_truncated
+    for id_col, values in populated:
+        for start in range(0, len(values), 50):
+            chunk = values[start:start+50]
+            def factory():
+                return (db.table("plant_compound").select("*", count="exact")
+                        .in_(id_col, chunk).order("plant_compound_id"))
+            rows, total = fetch_up_to(factory, pool_limit)
+            counts.append(total)
+            if total is not None and total > len(rows):
+                truncated = True
+            for row in rows:
+                key = row.get("plant_compound_id")
+                if not key:
+                    raise HTTPException(503, "A plant-compound association has no source record ID.")
+                collected[key] = row
+    ordered = sorted(collected.values(), key=lambda row: str(row["plant_compound_id"]))
+    if len(ordered) > pool_limit:
+        truncated = True
+    # A single side gives disjoint batches and an exact count. With both sides,
+    # overlapping links make summed counts invalid.
+    total = sum(counts) if len(populated) == 1 and all(n is not None for n in counts) else (len(ordered) if not truncated else None)
+    return ordered[:pool_limit], total, "catalogue_id", truncated, ids
+
+
 @router.get("/graph/focus")
 async def get_focused_graph(
     q: str = Query(..., min_length=2),
@@ -378,16 +453,7 @@ async def get_focused_graph(
             graph["meta"].update(collect_match_metadata_compound_target(matched_rows, query))
             return graph
 
-        value = literal_search(q)
-        def query_factory():
-            return (db.table("plant_compound")
-                .select("*", count="exact")
-                .or_(f"plant_id.ilike.{value},plant_name_raw.ilike.{value},compound_id.ilike.{value},compound_name_raw.ilike.{value}")
-                .order("plant_compound_id"))
-        rows, total = fetch_up_to(query_factory, pool_limit)
-        exact_rows = [row for row in rows if row_matches_exact_plant_compound(row, query)]
-        partial_rows = [row for row in rows if row_matches_partial_plant_compound(row, query)]
-        matched_rows = exact_rows if exact_rows else partial_rows
+        matched_rows, total, strategy, truncated, resolved_ids = source_neighborhood(db, q, pool_limit)
 
         graph = build_plant_compound_graph(matched_rows)
         graph["meta"]["limit"] = pool_limit
@@ -395,14 +461,19 @@ async def get_focused_graph(
         graph["meta"]["graph_mode"] = "plant_compound"
         graph["meta"]["query"] = q
         graph["meta"]["query_normalized"] = query
-        graph["meta"]["match_strategy"] = "exact" if exact_rows else "partial"
+        graph["meta"]["match_strategy"] = strategy
         graph["meta"]["matched_rows"] = len(matched_rows)
         graph["meta"]["candidate_rows"] = total
-        graph["meta"]["truncated"] = total is not None and total > len(rows)
+        graph["meta"]["truncated"] = truncated
+        graph["meta"]["resolved_plant_ids"] = resolved_ids.get("plant_id", [])
+        graph["meta"]["resolved_compound_ids"] = resolved_ids.get("compound_id", [])
         graph["meta"]["description"] = (
             "Focus mode shows the matched plant or compound and its direct plant-compound neighborhood."
         )
         graph["meta"].update(collect_match_metadata_plant_compound(matched_rows, query))
+        if strategy == "catalogue_id":
+            graph["meta"]["matched_plant_labels"] = sorted({row["plant_name_raw"] for row in matched_rows if row.get("plant_id") in resolved_ids.get("plant_id", []) and row.get("plant_name_raw")})
+            graph["meta"]["matched_compound_labels"] = sorted({row["compound_name_raw"] for row in matched_rows if row.get("compound_id") in resolved_ids.get("compound_id", []) and row.get("compound_name_raw")})
         return graph
 
     except HTTPException:
