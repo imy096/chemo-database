@@ -5,7 +5,7 @@ from backend.query_helpers import literal_search
 
 router = APIRouter()
 SEARCH = {
-    "plants": ("plant_taxon", ["plant_id","plant_name_raw","genus","family"]),
+    "plants": ("v_organism_taxonomy_review", ["plant_id","plant_name_raw","accepted_scientific_name","genus","family"]),
     "compounds": ("v_compound_master", ["compound_id","compound_name_raw","compound_name_normalized","iupac_name","pubchem_cid"]),
     "targets": ("v_target_summary", ["target_key","display_name","gene_name","target_external_id"]),
     "references": ("reference", ["reference_id","title","authors","journal","doi"]),
@@ -34,4 +34,4 @@ def autocomplete(q:str=Query(...,min_length=1,max_length=250),entity_type:str="p
     table,fields=SEARCH[entity_type];value=literal_search(q)
     rows=get_db().table(table).select("*").or_(",".join(f"{field}.ilike.{value}" for field in fields)).order(fields[0]).limit(limit).execute().data or []
     labels={"plants":"plant_name_raw","compounds":"compound_name_raw","targets":"display_name","references":"title"}
-    return [{"id":r[fields[0]],"label":r.get(labels[entity_type]) or r[fields[0]]} for r in rows]
+    return [{"id":r[fields[0]],"label":(r.get("accepted_scientific_name") if entity_type == "plants" else None) or r.get(labels[entity_type]) or r[fields[0]]} for r in rows]

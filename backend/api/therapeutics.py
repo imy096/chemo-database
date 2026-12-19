@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException, Query
 from typing import Optional
 from backend.database import get_db
+from backend.api.plants import reviewed_taxonomy_for_rows
 
 router = APIRouter()
 
@@ -86,8 +87,8 @@ async def get_therapeutic_concept_detail(
             .execute()
         )
 
-        plants = safe(plants_result.data)
-        evidence = safe(evidence_result.data)
+        plants = reviewed_taxonomy_for_rows(db, safe(plants_result.data))
+        evidence = reviewed_taxonomy_for_rows(db, safe(evidence_result.data))
 
         ethnobotany_evidence = [
             row for row in evidence
@@ -137,8 +138,8 @@ async def get_plant_therapeutics(plant_id: str):
             .execute()
         )
 
-        concept_rows = safe(plant_concepts_result.data)
-        evidence_rows = safe(evidence_result.data)
+        concept_rows = reviewed_taxonomy_for_rows(db, safe(plant_concepts_result.data))
+        evidence_rows = reviewed_taxonomy_for_rows(db, safe(evidence_result.data))
 
         concepts = sorted(
             list(

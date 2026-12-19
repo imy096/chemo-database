@@ -1,5 +1,6 @@
 from fastapi import APIRouter, HTTPException
 from backend.database import get_db
+from backend.api.plants import REVIEWED_ORGANISMS, reviewed_taxonomy_for_rows
 
 router = APIRouter()
 
@@ -13,6 +14,19 @@ def safe_exact_count(db, table_name: str, id_column: str) -> int:
     except Exception as e:
         print(f"Exact count failed for {table_name}.{id_column}: {e}")
         raise HTTPException(status_code=503, detail=f"The count for {table_name} is unavailable; it has not been replaced with zero.")
+
+
+def taxonomy_review_counts(db):
+    total = safe_exact_count(db, REVIEWED_ORGANISMS, "plant_id")
+    counts = {}
+    for status in ("REVIEWED_PLANT", "REVIEWED_NONPLANT"):
+        result = db.table(REVIEWED_ORGANISMS).select("plant_id", count="exact", head=True).eq("taxonomy_status", status).execute()
+        if result.count is None:
+            raise HTTPException(503, "Taxonomy review count unavailable.")
+        counts[status] = result.count
+    return {"organism_source_records": total, "reviewed_plant_records": counts["REVIEWED_PLANT"],
+            "reviewed_nonplant_records": counts["REVIEWED_NONPLANT"],
+            "taxonomy_unresolved_records": total - sum(counts.values())}
 
 
 def safe_rpc_rows(db, function_name: str, limit: int | None = None) -> list:
@@ -55,7 +69,8 @@ async def get_coverage_stats():
     try:
         db = get_db()
 
-        total_plants = safe_exact_count(db, "plant_taxon", "plant_id")
+        taxonomy_counts = taxonomy_review_counts(db)
+        total_plants = taxonomy_counts["organism_source_records"]
         total_compounds = safe_exact_count(db, "compound", "compound_id")
         total_plant_compound_links = safe_exact_count(
             db, "plant_compound", "plant_compound_id"
@@ -68,9 +83,6 @@ async def get_coverage_stats():
         if not gap_counts:
             plants_without_compounds = len(
                 safe_rpc_rows(db, "get_plants_without_compounds_report", limit=1000)
-            )
-            plants_with_missing_taxonomy = len(
-                safe_rpc_rows(db, "get_plants_with_missing_taxonomy_report", limit=1000)
             )
             partial_plant_attributes = len(
                 safe_rpc_rows(db, "get_partial_plant_attributes_report", limit=1000)
@@ -88,7 +100,6 @@ async def get_coverage_stats():
             )
         else:
             plants_without_compounds = gap_counts.get("plants_without_compounds", 0)
-            plants_with_missing_taxonomy = gap_counts.get("plants_with_missing_taxonomy", 0)
             partial_plant_attributes = gap_counts.get("partial_plant_attributes", 0)
 
             compounds_without_toxicity = gap_counts.get("compounds_without_toxicity", 0)
@@ -104,6 +115,7 @@ async def get_coverage_stats():
                 "compounds_with_lincs_only_omics", 0
             )
 
+        plants_with_missing_taxonomy = taxonomy_counts["taxonomy_unresolved_records"]
         coverage = {
             "plants_with_compounds": max(total_plants - plants_without_compounds, 0),
             "plants_without_compounds": plants_without_compounds,
@@ -133,6 +145,7 @@ async def get_coverage_stats():
 
         return {
             "total_plants": total_plants,
+            **taxonomy_counts,
             "total_compounds": total_compounds,
             "total_plant_compound_links": total_plant_compound_links,
             "endemic_plants": 0,
@@ -153,9 +166,9 @@ async def get_knowledge_gaps():
         plants_without_compounds = safe_rpc_rows(
             db, "get_plants_without_compounds_report", limit=500
         )
-        plants_with_missing_taxonomy = safe_rpc_rows(
-            db, "get_plants_with_missing_taxonomy_report", limit=500
-        )
+        taxonomy_counts = taxonomy_review_counts(db)
+        plants_with_missing_taxonomy = db.table(REVIEWED_ORGANISMS).select("*").in_("taxonomy_status", ["UNRESOLVED", "REVIEW_REQUIRED_AFTER_CHANGE"]).order("plant_id").limit(500).execute().data or []
+        plants_without_compounds = reviewed_taxonomy_for_rows(db, plants_without_compounds)
         partial_plant_attributes = safe_rpc_rows(
             db, "get_partial_plant_attributes_report", limit=500
         )
@@ -221,6 +234,8 @@ async def get_knowledge_gaps():
                 ),
             }
 
+        summary["plants_with_missing_taxonomy_count"] = taxonomy_counts["taxonomy_unresolved_records"]
+        partial_plant_attributes = reviewed_taxonomy_for_rows(db, partial_plant_attributes)
         return {
             "summary": summary,
             "plants_without_compounds": plants_without_compounds,
@@ -243,8 +258,10 @@ async def get_database_stats():
     try:
         db = get_db()
 
+        taxonomy_counts = taxonomy_review_counts(db)
         return {
-            "plant_taxon": safe_exact_count(db, "plant_taxon", "plant_id"),
+            "plant_taxon": taxonomy_counts["organism_source_records"],
+            **taxonomy_counts,
             "compound": safe_exact_count(db, "compound", "compound_id"),
             "target": safe_exact_count(db, "v_target_summary", "target_key"),
             "reference_records": safe_exact_count(db, "reference", "reference_id"),
