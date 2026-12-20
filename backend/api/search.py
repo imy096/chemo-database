@@ -2,6 +2,7 @@ from fastapi import APIRouter, Query, HTTPException
 from typing import Optional
 from backend.database import get_db
 from backend.query_helpers import literal_search
+from backend.api.publications import fetch_reference_page
 
 router = APIRouter()
 SEARCH = {
@@ -22,8 +23,12 @@ def global_search(q: str=Query(...,min_length=2,max_length=250),entity_type:Opti
     value=literal_search(q)
     for key in ([entity_type] if entity_type else SEARCH):
         table,fields=SEARCH[key]
-        rows=db.table(table).select("*").or_(",".join(f"{field}.ilike.{value}" for field in fields)).order(fields[0]).limit(limit).execute()
-        result[key]=rows.data or []
+        predicate=",".join(f"{field}.ilike.{value}" for field in fields)
+        if key == "references":
+            result[key]=fetch_reference_page(db, db.table(table).select("reference_id").or_(predicate), 0, limit)
+        else:
+            rows=db.table(table).select("*").or_(predicate).order(fields[0]).limit(limit).execute()
+            result[key]=rows.data or []
     return result
 
 
@@ -32,6 +37,11 @@ def autocomplete(q:str=Query(...,min_length=1,max_length=250),entity_type:str="p
     entity_type=ALIASES.get(entity_type,entity_type)
     if entity_type not in SEARCH: raise HTTPException(422,"Unsupported autocomplete entity")
     table,fields=SEARCH[entity_type];value=literal_search(q)
-    rows=get_db().table(table).select("*").or_(",".join(f"{field}.ilike.{value}" for field in fields)).order(fields[0]).limit(limit).execute().data or []
+    db=get_db()
+    predicate=",".join(f"{field}.ilike.{value}" for field in fields)
+    if entity_type == "references":
+        rows=fetch_reference_page(db, db.table(table).select("reference_id").or_(predicate), 0, limit)
+    else:
+        rows=db.table(table).select("*").or_(predicate).order(fields[0]).limit(limit).execute().data or []
     labels={"plants":"plant_name_raw","compounds":"compound_name_raw","targets":"display_name","references":"title"}
     return [{"id":r[fields[0]],"label":(r.get("accepted_scientific_name") if entity_type == "plants" else None) or r.get(labels[entity_type]) or r[fields[0]], **({"citation_status": r.get("citation_status")} if entity_type == "references" else {})} for r in rows]

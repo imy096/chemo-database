@@ -12,6 +12,27 @@ CitationStatus = Literal[
     "REVIEW_REQUIRED_AFTER_SOURCE_CHANGE"
 ]
 
+def fetch_reference_page(db, id_query, offset: int, limit: int):
+    """Avoid sorting wide computed review rows under the public API timeout.
+
+    The ID-only query applies every filter before pagination. Fetch the full
+    current review rows by those exact IDs, in bounded batches, then restore
+    their page order. No source metadata or review rule is changed.
+    """
+    page = id_query.order("reference_id").range(offset, offset + limit - 1).execute().data or []
+    ids = [row["reference_id"] for row in page]
+    if not ids:
+        return []
+    details = {}
+    for start in range(0, len(ids), 50):
+        batch = ids[start:start + 50]
+        rows = db.table(REFERENCE_VIEW).select("*").in_("reference_id", batch).execute().data or []
+        details.update((row["reference_id"], row) for row in rows)
+    if len(set(ids)) != len(ids) or set(details) != set(ids):
+        raise HTTPException(503, "Reference page changed during retrieval. Please retry.")
+    return [details[ref_id] for ref_id in ids]
+
+
 @router.get("/")
 def list_publications(query: Optional[str] = None, year_from: Optional[int] = None,
                       year_to: Optional[int] = None, journal: Optional[str] = None,
@@ -19,7 +40,8 @@ def list_publications(query: Optional[str] = None, year_from: Optional[int] = No
                       limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
     if year_from is not None and year_to is not None and year_from > year_to:
         raise HTTPException(422, "Start year must not exceed end year.")
-    q = get_db().table(REFERENCE_VIEW).select("*")
+    db = get_db()
+    q = db.table(REFERENCE_VIEW).select("reference_id")
     filters = []
     if query:
         value = literal_search(query)
@@ -30,7 +52,7 @@ def list_publications(query: Optional[str] = None, year_from: Optional[int] = No
     if year_from is not None: q = q.gte("publication_year", year_from)
     if year_to is not None: q = q.lte("publication_year", year_to)
     if citation_status: q = q.eq("citation_status", citation_status)
-    return q.order("reference_id").range(offset, offset + limit - 1).execute().data or []
+    return fetch_reference_page(db, q, offset, limit)
 
 @router.get("/stats/overview")
 def get_publications_stats():
