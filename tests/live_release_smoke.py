@@ -93,7 +93,36 @@ def wait_for_servers():
             raise RuntimeError(f"Preview unavailable: {url}")
 
 
+def coverage_checks():
+    started = time.monotonic()
+    coverage = get("/analytics/coverage")
+    check(coverage.get("total_plants") == 878 and coverage.get("total_compounds") == 5850 and
+          coverage.get("total_plant_compound_links") == 9519, "coverage counts match the accepted release")
+    expected = {
+        "plants_without_compounds": 209,
+        "plants_with_missing_taxonomy": 271,  # reviewed taxonomy, not legacy raw-field gap
+        "partial_plant_attributes": 267,
+        "compounds_without_toxicity": 5495,
+        "compounds_with_missing_identifiers": 5807,
+        "compounds_without_kegg": 5693,
+        "compounds_without_omics": 5551,
+        "compounds_with_geo_only_omics": 104,
+        "compounds_with_lincs_only_omics": 124,
+    }
+    check(all(coverage["coverage"].get(k) == v for k, v in expected.items()),
+          "all nine dashboard gaps match the SQL audit and reviewed taxonomy")
+    print(f"Coverage first API request: {time.monotonic()-started:.2f}s", flush=True)
+    gaps = get("/analytics/gaps")
+    check(all(gaps["summary"].get(k+"_count") == v for k,v in expected.items()),
+          "knowledge-gap report totals agree with coverage")
+    check(all(len(gaps[k]) == min(v,500) for k,v in expected.items()),
+          "knowledge-gap preview rows agree with exact totals and 500-row cap")
+    check(all(r.get("compound_id") and r.get("missing_identifiers") for r in gaps["compounds_with_missing_identifiers"]),
+          "identifier gap details retain IDs and missing layers")
+
+
 def api_checks():
+    coverage_checks()
     stats = get("/publications/stats/overview")
     expected = {
         "total_publications": 15703,
@@ -146,9 +175,6 @@ def api_checks():
     check(plant["plant_id"] == "PLANT_6385F5B614F2" and bool(plant["compounds"]), "organism detail and compound associations")
     focus = get("/graph/focus", q=plant["plant_id"], graph_mode="plant_compound", pool_limit=3000)
     check(bool(focus["edges"]) and any(n["id"] == plant["plant_id"] for n in focus["nodes"]), "stable-ID graph focus")
-    coverage = get("/analytics/coverage")
-    check(coverage.get("total_plants") == 878 and coverage.get("total_compounds") == 5850 and
-          coverage.get("total_plant_compound_links") == 9519, "coverage counts match the accepted release")
     concepts = get("/therapeutics/concepts", limit=1)["data"]
     check(bool(concepts), "therapeutic concept catalogue")
     detail = get("/therapeutics/concepts/" + quote(concepts[0]["concept_normalized"], safe=""), plant_limit=1, evidence_limit=1)
@@ -183,6 +209,11 @@ def browser_checks():
         page.locator("select:has(option[value='UNRESOLVED'])").select_option("UNRESOLVED")
         expect(page.get_by_text("Taxonomy unresolved", exact=True).first).to_be_visible()
         print("PASS: built frontend renders the real unresolved-taxonomy filter", flush=True)
+        page.goto("http://127.0.0.1:5173/collaborate/gaps", wait_until="domcontentloaded")
+        expect(page.get_by_role("heading", name="Coverage & Knowledge Gaps")).to_be_visible()
+        expect(page.get_by_text("5,850", exact=True).first).to_be_visible()
+        expect(page.get_by_role("heading", name="Coverage Analysis")).to_be_visible()
+        print("PASS: built frontend renders the reviewed coverage dashboard and knowledge gaps", flush=True)
         browser.close()
 
 
