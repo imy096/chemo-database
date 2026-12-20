@@ -147,18 +147,18 @@ export default function DataAccess() {
       {
         title: 'Plants',
         icon: <Leaf className="h-5 w-5 text-emerald-700" />,
-        description: 'Retrieve plant records and plant-level metadata for browsing or downstream scripting.',
+        description: 'Retrieve organism source records, accepted taxonomy where reviewed, and original source identifiers.',
         endpoints: [
           {
             method: 'GET',
             path: '/api/plants',
-            description: 'List plants with search, pagination, and summary information.',
-            params: ['q', 'limit', 'skip'],
+            description: 'List source organisms with reviewed taxonomy, search by source or accepted name, and pagination. Filter taxonomy_status by REVIEWED_PLANT, REVIEWED_NONPLANT, UNRESOLVED or REVIEW_REQUIRED_AFTER_CHANGE.',
+            params: ['q', 'genus', 'family', 'taxonomy_status', 'limit', 'skip'],
           },
           {
             method: 'GET',
             path: '/api/plants/{plant_id}',
-            description: 'Retrieve a single plant record by internal plant identifier.',
+            description: 'Retrieve an organism by its original internal source identifier; linked associations are retained regardless of review status.',
           },
         ],
       },
@@ -244,11 +244,11 @@ export default function DataAccess() {
   const downloadItems: DownloadItem[] = useMemo(
     () => [
       {
-        title: 'Plants table',
-        description: 'Core plant-level table for botanical and taxonomic analysis.',
+        title: 'Organism records (first page)',
+        description: 'Reviewed taxonomy fields and original source names; unresolved taxa have blank accepted classification.',
         format: 'JSON / API',
         href: `${baseUrl}/api/plants?limit=100&skip=0`,
-        note: 'Use pagination for large retrieval.',
+        note: 'This link returns the first 100 records. Page through all results using skip/limit and total_count; select REVIEWED_PLANT for reviewed plant records.',
       },
       {
         title: 'Compounds table',
@@ -275,15 +275,15 @@ export default function DataAccess() {
         title: 'Compound–target interactions',
         description: 'Programmatic access to interaction rows through compound-level target endpoints.',
         format: 'JSON / API',
-        href: `${baseUrl}/api/compounds/CMPD_EXAMPLE/targets`,
-        note: 'Replace CMPD_EXAMPLE with a real compound ID.',
+        href: `${baseUrl}/api/compounds/CMPD_65F26AFFEC7C/targets`,
+        note: 'Working example: Genistein. Substitute another valid compound ID to retrieve its records.',
       },
       {
         title: 'ChEMBL evidence',
         description: 'Bioactivity-level evidence linked to compounds.',
         format: 'JSON / API',
-        href: `${baseUrl}/api/compounds/CMPD_EXAMPLE/chembl`,
-        note: 'Replace CMPD_EXAMPLE with a real compound ID.',
+        href: `${baseUrl}/api/compounds/CMPD_65F26AFFEC7C/chembl`,
+        note: 'Working example: Genistein. Substitute another valid compound ID to retrieve its records.',
       },
     ],
     [baseUrl]
@@ -311,7 +311,7 @@ print(df.shape)`;
 import pandas as pd
 
 base_url = "${baseUrl}"
-compound_id = "CMPD_EXAMPLE"
+compound_id = "CMPD_65F26AFFEC7C"
 
 resp = requests.get(f"{base_url}/api/compounds/{compound_id}/targets")
 resp.raise_for_status()

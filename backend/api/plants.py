@@ -1,8 +1,34 @@
 from fastapi import APIRouter, HTTPException, Query
-from typing import Optional
+from typing import Optional, Literal
+from backend.query_helpers import literal_search
 from backend.database import get_db
 
 router = APIRouter()
+
+REVIEWED_ORGANISMS = "v_organism_taxonomy_review"
+REVIEWED_STATUSES = ("REVIEWED_PLANT", "REVIEWED_NONPLANT")
+TaxonomyStatus = Literal["REVIEWED_PLANT", "REVIEWED_NONPLANT", "UNRESOLVED", "REVIEW_REQUIRED_AFTER_CHANGE"]
+
+
+def reviewed_taxonomy_for_rows(db, rows):
+    """Keep source evidence, but replace legacy structured taxonomy with the audited view."""
+    ids = sorted({row["plant_id"] for row in rows if row.get("plant_id")})
+    mapped = {}
+    for start in range(0, len(ids), 100):
+        result = db.table(REVIEWED_ORGANISMS).select("*").in_("plant_id", ids[start:start+100]).execute()
+        mapped.update({row["plant_id"]: row for row in (result.data or [])})
+    fields = ("accepted_scientific_name", "taxonomy_status", "organism_group", "tax_id",
+              "kingdom", "phylum", "class", "order_name", "family", "genus", "species",
+              "reviewed_rank", "review_method")
+    output = []
+    for row in rows:
+        review = mapped.get(row.get("plant_id"), {})
+        item = dict(row)
+        item.update({key: review.get(key) for key in fields})
+        item["taxonomy_status"] = review.get("taxonomy_status") or "UNRESOLVED"
+        item["scientific_name"] = review.get("accepted_scientific_name")
+        output.append(item)
+    return output
 
 
 def group_evidence_rows(rows):
@@ -51,17 +77,22 @@ async def get_plants(
     family: Optional[str] = None,
     endemic: Optional[bool] = None,
     region: Optional[str] = None,
-    q: Optional[str] = None
+    q: Optional[str] = None,
+    taxonomy_status: Optional[TaxonomyStatus] = None
 ):
     try:
         db = get_db()
 
         if endemic is not None or region:
             raise HTTPException(status_code=422, detail="Endemic and region filters are not available in the current plant-taxonomy release.")
-        query = db.table("plant_taxon").select("*", count="exact")
+        query = db.table(REVIEWED_ORGANISMS).select("*", count="exact")
 
         if q:
-            query = query.ilike("plant_name_raw", f"%{q}%")
+            value = literal_search(q)
+            query = query.or_(",".join(f"{field}.ilike.{value}" for field in ("plant_name_raw", "plant_name_normalized", "accepted_scientific_name", "plant_id")))
+
+        if taxonomy_status:
+            query = query.eq("taxonomy_status", taxonomy_status)
 
         if genus:
             query = query.ilike("genus", f"%{genus}%")
@@ -75,7 +106,7 @@ async def get_plants(
         if region:
             query = query.ilike("region", f"%{region}%")
 
-        query = query.order("plant_name_raw", desc=False)
+        query = query.order("plant_name_raw", desc=False).order("plant_id")
 
         result = query.range(skip, skip + limit - 1).execute()
         plants = result.data if result.data else []
@@ -98,7 +129,7 @@ async def get_plant_detail(plant_id: str):
     try:
         db = get_db()
 
-        plant_result = db.table("plant_taxon").select("*").eq(
+        plant_result = db.table(REVIEWED_ORGANISMS).select("*").eq(
             "plant_id", plant_id
         ).execute()
 
@@ -228,6 +259,11 @@ async def get_plant_traditional_uses(plant_id: str):
 async def get_plant_genus_context(plant_id: str):
     try:
         db = get_db()
+
+        review = db.table(REVIEWED_ORGANISMS).select("taxonomy_status,genus").eq("plant_id", plant_id).execute()
+        if not review.data or review.data[0].get("taxonomy_status") != "REVIEWED_PLANT" or not review.data[0].get("genus"):
+            return {"data": [], "grouped": {}, "count": 0,
+                    "note": "Genus-level plant context is only available for reviewed plant identities."}
 
         result = db.table("v_plant_genus_context").select("*").eq(
             "plant_id", plant_id

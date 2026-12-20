@@ -15,7 +15,7 @@ import {
   HeartPulse,
   FolderTree,
 } from 'lucide-react';
-import { api } from '../lib/api';
+import { api, fetchAPI } from '../lib/api';
 
 type EvidenceItem = {
   evidence_id?: string;
@@ -40,6 +40,10 @@ type PlantCompound = {
 
 type PlantData = {
   plant_id: string;
+  taxonomy_status?: string | null;
+  accepted_scientific_name?: string | null;
+  kingdom?: string | null;
+  review_method?: string | null;
   plant_name_raw?: string;
   scientific_name?: string;
   family?: string | null;
@@ -126,10 +130,10 @@ function getPlantImageCandidates(plant?: PlantData | null) {
   const folderCandidates = Array.from(
     new Set(
       [
-        titleCaseFolder(plant.scientific_name),
+        titleCaseFolder(plant.accepted_scientific_name),
         titleCaseFolder(plant.plant_name_raw),
         titleCaseFolder(`${plant.genus || ''} ${plant.species || ''}`),
-        cleanFolderName(plant.scientific_name),
+        cleanFolderName(plant.accepted_scientific_name),
         cleanFolderName(plant.plant_name_raw),
         cleanFolderName(`${plant.genus || ''} ${plant.species || ''}`),
       ].filter(Boolean)
@@ -173,7 +177,7 @@ function getPlantImageCandidates(plant?: PlantData | null) {
 }
 
 function PlantHeroImage({ plant, title }: { plant: PlantData; title: string }) {
-  const candidates = getPlantImageCandidates(plant);
+  const candidates = plant.taxonomy_status === 'REVIEWED_PLANT' ? getPlantImageCandidates(plant) : [];
   const [imageIndex, setImageIndex] = useState(0);
 
   const imageUrl = candidates[imageIndex];
@@ -192,7 +196,7 @@ function PlantHeroImage({ plant, title }: { plant: PlantData; title: string }) {
     <div className="w-full max-w-sm overflow-hidden rounded-[28px] border border-stone-200 bg-white shadow-sm">
       <img
         src={imageUrl}
-        alt={title}
+        alt={`Illustrative image of ${title}; not specimen validation`}
         className="h-[300px] w-full object-cover"
         onError={() => setImageIndex((index) => index + 1)}
       />
@@ -221,7 +225,7 @@ function getGroupedEvidence(plant?: PlantData | null): Record<string, EvidenceIt
 
 function getScientificTitle(plant?: PlantData | null): string {
   if (!plant) return 'Unknown Plant';
-  return plant.scientific_name || plant.plant_name_raw || 'Unknown Plant';
+  return plant.accepted_scientific_name || plant.plant_name_raw || 'Unknown source record';
 }
 
 function getCompoundLabel(compound: PlantCompound): string {
@@ -505,6 +509,20 @@ export default function PlantDetail() {
     retry: false,
   });
 
+  const reviewedGenus = plant?.taxonomy_status === 'REVIEWED_PLANT' ? plant.genus : null;
+  const citationWarnings = useQuery<Array<{reference_id: string; link_kind: string; evidence_id: string}>>({
+    queryKey: ['retracted-evidence', plantId, reviewedGenus],
+    queryFn: async () => {
+      const direct = fetchAPI<Array<{reference_id: string; link_kind: string; evidence_id: string}>>(
+        `/publications/evidence-review?link_kind=plant&entity_id=${encodeURIComponent(plantId)}`);
+      const genus = reviewedGenus ? fetchAPI<Array<{reference_id: string; link_kind: string; evidence_id: string}>>(
+        `/publications/evidence-review?link_kind=genus&entity_id=${encodeURIComponent(reviewedGenus)}`) : Promise.resolve([]);
+      return (await Promise.all([direct, genus])).flat();
+    },
+    enabled: !!plantId && !!plant,
+    retry: false,
+  });
+
   const evidenceGroups = getGroupedEvidence(plant);
   const title = getScientificTitle(plant);
   const compounds = plant?.compounds || [];
@@ -665,6 +683,12 @@ export default function PlantDetail() {
 
   return (
     <div className="space-y-8 pb-10">
+      {citationWarnings.isError && <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm">Citation review status unavailable. Consult the original references before using the evidence.</div>}
+      {!!citationWarnings.data?.length && <div role="alert" className="rounded-xl border border-red-300 bg-red-50 p-4 text-red-900">
+        <p className="font-bold">Retracted publication linked to this record or its reviewed genus</p>
+        <p className="text-sm mt-1">The following reference links remain for provenance, not as supporting evidence. Do not use claims relying on these citations without independent non-retracted sources.</p>
+        <ul className="list-disc ml-5 mt-2 text-sm">{citationWarnings.data.map((row, index) => <li key={index}><Link className="underline" to={`/publications?q=${encodeURIComponent(row.reference_id)}`}>{row.reference_id}</Link> ({row.link_kind} evidence)</li>)}</ul>
+      </div>}
       <section className="relative overflow-hidden rounded-[32px] border border-stone-200 bg-gradient-to-r from-[#dce8d4] via-[#f5f0df] to-[#e6efe2] shadow-sm">
         <div className="pointer-events-none absolute inset-0">
           <div className="absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-emerald-900/10 to-transparent" />
@@ -686,13 +710,17 @@ export default function PlantDetail() {
               <h1 className="break-words text-3xl font-bold italic tracking-tight text-stone-900 md:text-4xl">
                 {title}
               </h1>
+              <p className="mt-2 font-semibold text-teal-800">{((status?: string | null) => status === 'REVIEWED_PLANT' ? 'Reviewed plant' : status === 'REVIEWED_NONPLANT' ? 'Reviewed non-plant' : status === 'REVIEW_REQUIRED_AFTER_CHANGE' ? 'Review required after change' : 'Taxonomy unresolved')(plant.taxonomy_status)}</p>
+              {plant.accepted_scientific_name && plant.plant_name_raw !== plant.accepted_scientific_name && <p className="mt-1 text-sm text-stone-600">Source name: {plant.plant_name_raw}</p>}
               <p className="mt-2 text-sm text-stone-500">
-                Plant ID: {plant.plant_id}
-                {plant.tax_id ? ` • Taxonomy ID: ${plant.tax_id}` : ''}
+                Source ID: {plant.plant_id}
+                {plant.tax_id ? ` • NCBI Taxonomy ID: ${plant.tax_id}` : ''}
               </p>
             </div>
 
+            <p className="text-sm text-stone-700">Taxonomy review validates name/identifier metadata, not physical specimens or source-reported compound associations. {plant.taxonomy_status !== 'REVIEWED_PLANT' && plant.taxonomy_status !== 'REVIEWED_NONPLANT' && 'Accepted taxonomy is withheld until reviewed.'}</p>
             <div className="flex flex-wrap gap-2">
+              <HeroPill label="Kingdom" value={plant.kingdom} />
               <HeroPill label="Family" value={plant.family} />
               <HeroPill label="Genus" value={plant.genus} />
               <HeroPill label="Species" value={plant.species} />
@@ -774,7 +802,7 @@ export default function PlantDetail() {
         </Section>
       </section>
 
-      <GenusContextSection genus={plant.genus} groups={genusContextGroups} />
+      {plant.taxonomy_status === 'REVIEWED_PLANT' && <GenusContextSection genus={plant.genus} groups={genusContextGroups} />}
 
       {hasTherapeutics && (
         <Section title="Therapeutic Profile" icon={<HeartPulse className="h-5 w-5" />}>
@@ -1005,12 +1033,13 @@ export default function PlantDetail() {
 
           <Section title="Taxonomic Summary" icon={<Dna className="h-5 w-5" />}>
             <div className="grid gap-3">
+              {plant.review_method && <div className="rounded-xl border border-stone-200 bg-stone-50 p-3 text-sm"><p className="text-xs text-stone-500">Review method</p>{plant.review_method.replace(/_/g, ' ')}</div>}
               <div className="rounded-xl border border-stone-200 bg-stone-50 p-3">
                 <p className="text-[11px] uppercase tracking-wide text-stone-500">
-                  Scientific Name
+                  Reviewed scientific name
                 </p>
                 <p className="mt-1 text-sm font-medium text-stone-800">
-                  {plant.scientific_name || plant.plant_name_raw || 'Not available'}
+                  {plant.accepted_scientific_name || 'Unresolved'}
                 </p>
               </div>
 

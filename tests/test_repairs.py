@@ -80,7 +80,7 @@ def test_compound_chembl_response_reports_withheld_records(monkeypatch):
     assert result['data'][0]['standard_relation']=='<'
 
 def test_global_search_uses_current_schema_and_quotes_punctuation(monkeypatch):
-    db=DB({name:[] for name in ['plant_taxon','v_compound_master','v_target_summary','reference']})
+    db=DB({name:[] for name in ['v_organism_taxonomy_review','v_compound_master','v_target_summary','v_reference_registry_review']})
     monkeypatch.setattr(search,'get_db',lambda:db)
     result=search.global_search('a,b()',None,20)
     assert set(result)=={'plants','compounds','targets','references'}

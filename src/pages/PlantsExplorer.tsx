@@ -12,6 +12,7 @@ import {
 import { api } from '../lib/api';
 
 const PAGE_SIZE = 50;
+const taxonomyLabel = (status?: string | null) => status === 'REVIEWED_PLANT' ? 'Reviewed plant' : status === 'REVIEWED_NONPLANT' ? 'Reviewed non-plant' : status === 'REVIEW_REQUIRED_AFTER_CHANGE' ? 'Review required after change' : 'Taxonomy unresolved';
 
 function cleanFolderName(value?: string | null) {
   return String(value || '')
@@ -39,10 +40,10 @@ function getPlantImageCandidates(plant: any) {
   const folderCandidates = Array.from(
     new Set(
       [
-        titleCaseFolder(plant?.scientific_name),
+        titleCaseFolder(plant?.accepted_scientific_name),
         titleCaseFolder(plant?.plant_name_raw),
         titleCaseFolder(`${plant?.genus || ''} ${plant?.species || ''}`),
-        cleanFolderName(plant?.scientific_name),
+        cleanFolderName(plant?.accepted_scientific_name),
         cleanFolderName(plant?.plant_name_raw),
         cleanFolderName(`${plant?.genus || ''} ${plant?.species || ''}`),
       ].filter(Boolean)
@@ -71,7 +72,7 @@ function getPlantImageCandidates(plant: any) {
 }
 
 function PlantImageCard({ plant }: { plant: any }) {
-  const candidates = getPlantImageCandidates(plant);
+  const candidates = plant.taxonomy_status === 'REVIEWED_PLANT' ? getPlantImageCandidates(plant) : [];
   const [imageIndex, setImageIndex] = useState(0);
 
   const imageUrl = candidates[imageIndex];
@@ -81,7 +82,7 @@ function PlantImageCard({ plant }: { plant: any }) {
       {imageUrl ? (
         <img
           src={imageUrl}
-          alt={plant?.plant_name_raw || plant?.scientific_name || 'Plant image'}
+          alt={'Illustrative plant image; not specimen validation'}
           className="h-full w-full object-cover transition duration-700 group-hover:scale-110"
           loading="lazy"
           onError={() => setImageIndex((index) => index + 1)}
@@ -107,11 +108,13 @@ export default function PlantsExplorer() {
     genus: string;
     family: string;
     endemic: boolean | undefined;
+    taxonomy_status: string;
   }>({
     q: '',
     genus: '',
     family: '',
     endemic: undefined,
+    taxonomy_status: '',
   });
 
   const skip = (page - 1) * PAGE_SIZE;
@@ -139,6 +142,7 @@ export default function PlantsExplorer() {
       genus: '',
       family: '',
       endemic: undefined,
+      taxonomy_status: '',
     });
     setPage(1);
   };
@@ -156,9 +160,7 @@ export default function PlantsExplorer() {
               Algerian Flora Explorer
             </h1>
             <p className="mt-3 max-w-3xl leading-relaxed text-primary-700">
-              Browse curated plant records from the Algerian chemogenomic phytochemical
-              portal. Explore taxonomic information, linked compounds, images when
-              available, and biological context.
+              Browse organism source records, linked compounds and biological context. Reviewed taxonomy is shown separately from unresolved source names; illustrative images do not authenticate specimens.
             </p>
           </div>
         </div>
@@ -174,7 +176,7 @@ export default function PlantsExplorer() {
           <div className="space-y-4">
             <div>
               <label className="mb-2 block text-sm font-semibold text-primary-900">
-                Search plant name
+                Search source or accepted name
               </label>
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-primary-400" />
@@ -224,6 +226,16 @@ export default function PlantsExplorer() {
             </div>
 
             <div>
+              <label className="mb-2 block text-sm font-semibold text-primary-900">Taxonomy review</label>
+              <select className="input" value={filters.taxonomy_status} onChange={(e) => { setFilters(prev => ({ ...prev, taxonomy_status: e.target.value })); setPage(1); }}>
+                <option value="">All source records</option>
+                <option value="REVIEWED_PLANT">Reviewed plants</option>
+                <option value="REVIEWED_NONPLANT">Reviewed non-plants</option>
+                <option value="UNRESOLVED">Unresolved taxonomy</option>
+                <option value="REVIEW_REQUIRED_AFTER_CHANGE">Review required after change</option>
+              </select>
+            </div>
+            <div>
               <label className="mb-2 block text-sm font-semibold text-primary-900">
                 Endemism
               </label>
@@ -261,27 +273,27 @@ export default function PlantsExplorer() {
 
         <section className="space-y-6">
           <div>
-            <h2 className="text-2xl font-bold text-primary-900">Plant Records</h2>
+            <h2 className="text-2xl font-bold text-primary-900">Organism Source Records</h2>
             <p className="mt-1 text-sm text-primary-700">
               {plants.length > 0
-                ? `Showing page ${page} • up to ${PAGE_SIZE} plant records`
-                : 'No plant records found yet'}
+                ? `Showing page ${page} • ${plants.length} of ${data?.total_count ?? "—"} matching source records`
+                : 'No source records found yet'}
             </p>
           </div>
 
           {isLoading ? (
             <div className="card py-16 text-center">
-              <p className="text-primary-700">Loading plant records...</p>
+              <p className="text-primary-700">Loading organism source records...</p>
             </div>
           ) : error ? (
             <div className="card py-16 text-center">
-              <p className="text-primary-700">Unable to load plant records right now.</p>
+              <p className="text-primary-700">Unable to load organism records right now.</p>
             </div>
           ) : plants.length === 0 ? (
             <div className="card py-16 text-center">
               <Leaf className="mx-auto mb-4 h-14 w-14 text-primary-300" />
               <p className="font-medium text-primary-800">
-                No plants found matching your filters.
+                No source records found matching your filters.
               </p>
             </div>
           ) : (
@@ -297,9 +309,11 @@ export default function PlantsExplorer() {
 
                     <div className="p-6">
                       <h3 className="text-lg font-bold italic leading-snug text-primary-900 group-hover:text-teal-700">
-                        {plant.plant_name_raw || plant.scientific_name || 'Unnamed plant'}
+                        {plant.accepted_scientific_name || plant.plant_name_raw || 'Unnamed source record'}
                       </h3>
 
+                      <p className="mt-2 text-xs font-semibold text-teal-800">{taxonomyLabel(plant.taxonomy_status)}</p>
+                      {plant.accepted_scientific_name && plant.accepted_scientific_name !== plant.plant_name_raw && <p className="mt-1 text-xs text-stone-600">Source name: {plant.plant_name_raw}</p>}
                       <div className="mt-4 space-y-2 text-sm">
                         <div className="flex justify-between gap-3">
                           <span className="text-primary-500">Family</span>
@@ -323,7 +337,7 @@ export default function PlantsExplorer() {
                         </div>
 
                         <div className="flex justify-between gap-3">
-                          <span className="text-primary-500">Plant ID</span>
+                          <span className="text-primary-500">Source ID</span>
                           <span className="break-all text-right font-mono text-xs text-primary-700">
                             {plant.plant_id}
                           </span>

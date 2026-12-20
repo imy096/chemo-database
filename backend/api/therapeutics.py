@@ -1,6 +1,8 @@
 from fastapi import APIRouter, HTTPException, Query
 from typing import Optional
 from backend.database import get_db
+from backend.api.plants import reviewed_taxonomy_for_rows
+from backend.query_helpers import fetch_up_to
 
 router = APIRouter()
 
@@ -70,24 +72,18 @@ async def get_therapeutic_concept_detail(
 
         summary = summary_result.data[0]
 
-        plants_result = (
-            db.table("v_therapeutic_plants")
-            .select("*")
-            .eq("concept_normalized", concept_name)
-            .limit(plant_limit)
-            .execute()
+        plants_result, plant_total = fetch_up_to(
+            lambda: db.table("v_therapeutic_plants").select("*", count="exact")
+            .eq("concept_normalized", concept_name).order("plant_id"),
+            plant_limit,
         )
-
-        evidence_result = (
-            db.table("v_therapeutic_evidence")
-            .select("*")
-            .eq("concept_normalized", concept_name)
-            .limit(evidence_limit)
-            .execute()
+        evidence_result, evidence_total = fetch_up_to(
+            lambda: db.table("v_therapeutic_evidence").select("*", count="exact")
+            .eq("concept_normalized", concept_name).order("plant_id").order("evidence_id"),
+            evidence_limit,
         )
-
-        plants = safe(plants_result.data)
-        evidence = safe(evidence_result.data)
+        plants = reviewed_taxonomy_for_rows(db, plants_result)
+        evidence = reviewed_taxonomy_for_rows(db, evidence_result)
 
         ethnobotany_evidence = [
             row for row in evidence
@@ -102,6 +98,14 @@ async def get_therapeutic_concept_detail(
             "concept": summary,
             "plants": plants,
             "evidence": evidence,
+            "coverage": {
+                "plant_rows_returned": len(plants),
+                "plant_rows_total": plant_total,
+                "evidence_rows_returned": len(evidence),
+                "evidence_rows_total": evidence_total,
+                "truncated": plant_total is None or evidence_total is None
+                    or plant_total > len(plants) or evidence_total > len(evidence),
+            },
             "evidence_split": {
                 "ethnobotany": ethnobotany_evidence,
                 "medicinal_potential": medicinal_evidence,
@@ -137,8 +141,8 @@ async def get_plant_therapeutics(plant_id: str):
             .execute()
         )
 
-        concept_rows = safe(plant_concepts_result.data)
-        evidence_rows = safe(evidence_result.data)
+        concept_rows = reviewed_taxonomy_for_rows(db, safe(plant_concepts_result.data))
+        evidence_rows = reviewed_taxonomy_for_rows(db, safe(evidence_result.data))
 
         concepts = sorted(
             list(
