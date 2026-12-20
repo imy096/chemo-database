@@ -15,7 +15,7 @@ import {
   HeartPulse,
   FolderTree,
 } from 'lucide-react';
-import { api } from '../lib/api';
+import { api, fetchAPI } from '../lib/api';
 
 type EvidenceItem = {
   evidence_id?: string;
@@ -509,6 +509,20 @@ export default function PlantDetail() {
     retry: false,
   });
 
+  const reviewedGenus = plant?.taxonomy_status === 'REVIEWED_PLANT' ? plant.genus : null;
+  const citationWarnings = useQuery<Array<{reference_id: string; link_kind: string; evidence_id: string}>>({
+    queryKey: ['retracted-evidence', plantId, reviewedGenus],
+    queryFn: async () => {
+      const direct = fetchAPI<Array<{reference_id: string; link_kind: string; evidence_id: string}>>(
+        `/publications/evidence-review?link_kind=plant&entity_id=${encodeURIComponent(plantId)}`);
+      const genus = reviewedGenus ? fetchAPI<Array<{reference_id: string; link_kind: string; evidence_id: string}>>(
+        `/publications/evidence-review?link_kind=genus&entity_id=${encodeURIComponent(reviewedGenus)}`) : Promise.resolve([]);
+      return (await Promise.all([direct, genus])).flat();
+    },
+    enabled: !!plantId && !!plant,
+    retry: false,
+  });
+
   const evidenceGroups = getGroupedEvidence(plant);
   const title = getScientificTitle(plant);
   const compounds = plant?.compounds || [];
@@ -669,6 +683,12 @@ export default function PlantDetail() {
 
   return (
     <div className="space-y-8 pb-10">
+      {citationWarnings.isError && <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm">Citation review status unavailable. Consult the original references before using the evidence.</div>}
+      {!!citationWarnings.data?.length && <div role="alert" className="rounded-xl border border-red-300 bg-red-50 p-4 text-red-900">
+        <p className="font-bold">Retracted publication linked to this record or its reviewed genus</p>
+        <p className="text-sm mt-1">The following reference links remain for provenance, not as supporting evidence. Do not use claims relying on these citations without independent non-retracted sources.</p>
+        <ul className="list-disc ml-5 mt-2 text-sm">{citationWarnings.data.map((row, index) => <li key={index}><Link className="underline" to={`/publications?q=${encodeURIComponent(row.reference_id)}`}>{row.reference_id}</Link> ({row.link_kind} evidence)</li>)}</ul>
+      </div>}
       <section className="relative overflow-hidden rounded-[32px] border border-stone-200 bg-gradient-to-r from-[#dce8d4] via-[#f5f0df] to-[#e6efe2] shadow-sm">
         <div className="pointer-events-none absolute inset-0">
           <div className="absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-emerald-900/10 to-transparent" />
