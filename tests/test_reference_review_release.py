@@ -10,20 +10,28 @@ class Query:
         self.filters, self.calls = [], []
         self.count = False
         self.start, self.end = 0, None
+        self.ids, self.columns, self.sort_key = None, "*", None
     def select(self, *args, **kwargs):
         self.count = kwargs.get("count") == "exact"
+        self.columns = args[0] if args else "*"
         return self
     def eq(self, k, v): self.filters.append((k,v)); return self
     def gte(self, k, v): self.calls.append(("gte",k,v)); return self
     def lte(self, k, v): self.calls.append(("lte",k,v)); return self
     def or_(self, exp): self.calls.append(("or", exp)); return self
-    def order(self, k): return self
+    def order(self, k): self.sort_key=k; return self
+    def in_(self, k, values): self.ids=(k,set(values)); return self
     def limit(self, n): self.end=n; return self
     def range(self, a, b): self.start,self.end=a,b+1; return self
     def execute(self):
         rows=self.db.tables[self.table]
         rows=[r for r in rows if all(r.get(k)==v for k,v in self.filters)]
-        return SimpleNamespace(data=rows[self.start:self.end],count=len(rows) if self.count else None)
+        if self.ids: rows=[r for r in rows if r.get(self.ids[0]) in self.ids[1]]
+        if self.sort_key: rows=sorted(rows,key=lambda r:r.get(self.sort_key,""))
+        count=len(rows) if self.count else None
+        rows=rows[self.start:self.end]
+        if self.columns=="reference_id": rows=[{"reference_id":r["reference_id"]} for r in rows]
+        return SimpleNamespace(data=rows,count=count)
 
 class DB:
     def __init__(self, tables): self.tables=tables; self.queries=[]
@@ -50,6 +58,17 @@ class ReviewedReferences(unittest.TestCase):
         self.assertEqual(len([x for x in q.calls if x[0]=="or"]),1)
         self.assertIn('journal.ilike."%j%"',q.calls[0][1])
         self.assertIn(("citation_status","RETRACTED_PUBLICATION"),q.filters)
+    def test_two_phase_page_filters_and_order(self):
+        self.db.tables[publications.REFERENCE_VIEW]=[
+            {**self.reference,"reference_id":f"REF{i:05}"} for i in range(7,0,-1)]
+        with patch.object(publications,"get_db",return_value=self.db):
+            rows=publications.list_publications(limit=3,offset=2)
+        self.assertEqual([r["reference_id"] for r in rows], ["REF00003","REF00004","REF00005"])
+        self.assertEqual(self.db.queries[0].columns,"reference_id")
+        self.assertEqual(self.db.queries[1].columns,"*")
+        self.assertIsNone(self.db.queries[1].sort_key)
+        self.assertEqual(self.db.queries[1].ids[1],{"REF00003","REF00004","REF00005"})
+
     def test_reversed_year(self):
         with self.assertRaises(HTTPException) as err: publications.list_publications(year_from=2025,year_to=2020)
         self.assertEqual(err.exception.status_code,422)
