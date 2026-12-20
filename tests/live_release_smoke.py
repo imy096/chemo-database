@@ -11,6 +11,7 @@ import re
 import sys
 import time
 from urllib.parse import quote
+from pathlib import Path
 
 import requests
 
@@ -42,8 +43,41 @@ def get(path, **params):
     # Never log raw server error bodies (which may contain internal details).
     resp = requests.get("http://127.0.0.1:8000/api" + path, params=params, timeout=45)
     if resp.status_code != 200:
-        raise AssertionError(f"GET {path}: HTTP {resp.status_code}")
+        # Export only safe error codes/classes, not raw server logs, response
+        # bodies, headers, URLs containing data, or environment values.
+        log_path = Path("/tmp/acpp-preview-api.log")
+        if log_path.exists():
+            log = log_path.read_text(errors="replace")
+            codes = sorted(set(re.findall(r"['\"]code['\"]:\s*['\"]([0-9A-Z]{5}|PGRST[0-9]{3})['\"]", log)))
+            classes = sorted(set(re.findall(r"^([A-Za-z_][A-Za-z0-9_.]*(?:Error|Exception)):", log, re.MULTILINE)))
+            print("Safe backend diagnostic:", {"sqlstate_or_postgrest_code": codes, "exception_class": classes}, flush=True)
+        if path == "/publications/":
+            probe_reference_view()
+        raise AssertionError(f"GET {path}: HTTP {resp.status_code}; parameters: {sorted(params)}")
     return resp.json()
+
+
+def probe_reference_view():
+    """Read-only direct PostgREST probes; print no records or credentials."""
+    from supabase import create_client
+    db = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_KEY"])
+    for label, columns, sort, size in (
+        ("id-only ordered", "reference_id", True, 10),
+        ("all fields single row", "*", False, 1),
+        ("all fields ordered", "*", True, 10),
+    ):
+        start = time.monotonic()
+        try:
+            q = db.table("v_reference_registry_review").select(columns)
+            if sort:
+                q = q.order("reference_id")
+            rows = q.limit(size).execute().data
+            print(f"Direct probe {label}: rows={len(rows or [])}, seconds={time.monotonic()-start:.2f}", flush=True)
+        except Exception as exc:
+            code = str(getattr(exc, "code", ""))
+            if not re.fullmatch(r"[0-9A-Z]{5}|PGRST[0-9]{3}", code):
+                code = "unknown"
+            print(f"Direct probe {label}: class={type(exc).__name__}, code={code}, seconds={time.monotonic()-start:.2f}", flush=True)
 
 
 def wait_for_servers():
