@@ -188,6 +188,11 @@ def api_checks():
 def browser_checks():
     from playwright.sync_api import sync_playwright, expect
 
+    # Playwright assertion timeouts are independent of page action timeouts.
+    # The audited live API performs several bounded requests; wait for data,
+    # not merely the initial loading state, with an explicit release ceiling.
+    expect.set_options(timeout=45000)
+
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         page = browser.new_page(viewport={"width": 1280, "height": 900})
@@ -209,11 +214,13 @@ def browser_checks():
         page.locator("select:has(option[value='UNRESOLVED'])").select_option("UNRESOLVED")
         expect(page.get_by_text("Taxonomy unresolved", exact=True).first).to_be_visible()
         print("PASS: built frontend renders the real unresolved-taxonomy filter", flush=True)
+        start = time.monotonic()
         page.goto("http://127.0.0.1:5173/collaborate/gaps", wait_until="domcontentloaded")
         expect(page.get_by_role("heading", name="Coverage & Knowledge Gaps")).to_be_visible()
         expect(page.get_by_text("5,850", exact=True).first).to_be_visible()
         expect(page.get_by_role("heading", name="Coverage Analysis")).to_be_visible()
-        print("PASS: built frontend renders the reviewed coverage dashboard and knowledge gaps", flush=True)
+        expect(page.get_by_text("Failed to load coverage or knowledge-gap data.", exact=True)).to_have_count(0)
+        print(f"PASS: built frontend renders the reviewed coverage dashboard and knowledge gaps ({time.monotonic()-start:.2f}s)", flush=True)
         browser.close()
 
 
